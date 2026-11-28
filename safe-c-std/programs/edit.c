@@ -221,8 +221,8 @@ static void draw(struct editor *e) {
   size_t right = w > 0 && (size_t)w < sizeof where && (size_t)w < wide ? (size_t)w : 0;
   /* An if, not a ?: picking the message or the keys: through a ?: the checker
      cannot tell that the text added is not part of e->screen itself. */
-  struct str inverse = STR("\x1b[7m"), plain = STR("\x1b[m"); /* the bar in reverse video */
-  text_add(&e->screen, inverse.p, inverse.len);
+  struct str bar = STR("\x1b[97;44m"), plain = STR("\x1b[m"); /* the bar: bright white on blue */
+  text_add(&e->screen, bar.p, bar.len);
   struct str shown = STR("^S save  ^X quit  ^Z undo  ^Y redo  ^F find  ^G again");
   if (e->message.len > 0) {
     struct str message = str_part(text_str(&e->message), 0, wide - right);
