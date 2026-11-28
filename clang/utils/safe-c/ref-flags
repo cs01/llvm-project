@@ -1,0 +1,5 @@
+# Flags for the plain reference build every hole judge runs under ASan (holes/blind3/judge.sh,
+# corpus/check.ts, fuzz/run.sh, holes/blind/run.ts). One list so the judges cannot drift apart.
+# Memory-error sanitizers only: other UB (signed overflow, shifts) in the reference is not a hole.
+# -fwrapv and zero-initialized locals match what the Safe C build does with the same program.
+-w -g -ftrivial-auto-var-init=zero -fwrapv -fsanitize=address,null,bounds,object-size,alignment,vla-bound -fno-sanitize-recover=all

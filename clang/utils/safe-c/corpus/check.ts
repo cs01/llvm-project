@@ -55,10 +55,12 @@ const was = parse("verdicts.txt"), allowed = parse("accepted.txt");
 const have = new Set(progs), gone = [...was.keys()].filter((n) => !have.has(n));
 if (gone.length) { console.log(`missing from the corpus (${gone.length}):\n  ${gone.slice(0, 30).join("\n  ")}`); process.exit(1); }
 
-// A plain build with ASan: does the program have a memory error? (Same flags as the red-team judges.)
+// A plain build with ASan: does the program have a memory error? (ref-flags: the same flags as every hole judge.)
+const refFlags = read("../ref-flags").split("\n").filter((l) => !l.startsWith("#")).join(" ").split(/\s+/).filter(Boolean);
+if (!refFlags.some((f) => f.startsWith("-fsanitize=address"))) { console.log("ref-flags has no ASan flag"); process.exit(1); }
 async function asan(name: string): Promise<string> {
   const f = join(dir, name), exe = f + ".asan";
-  const b = Bun.spawn(["/usr/bin/clang", "-w", "-g", "-fsanitize=address,null,bounds,alignment", "-fno-sanitize-recover=all", "-isysroot", sdk,
+  const b = Bun.spawn(["/usr/bin/clang", ...refFlags, "-isysroot", sdk,
     "-I", std, "-include", join(std, "safec.h"), f, "-o", exe], { stdout: "ignore", stderr: "ignore" });
   if ((await b.exited) !== 0) return "";
   const r = Bun.spawn(["perl", "-e", "alarm 20; exec @ARGV", exe], { env: { ...process.env, ASAN_OPTIONS: "detect_leaks=0:symbolize=0:allocator_may_return_null=1" }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
