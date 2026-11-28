@@ -1,6 +1,6 @@
 // Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/edit.c -o /tmp/edit
 /* A small text editor: edit FILE
-   Arrows, Home, End, Page Up, Page Down; ^S save, ^Q quit, ^Z undo, ^Y redo, ^F find, ^G find again.
+   Arrows, Home, End, Page Up, Page Down; ^S save, ^X quit, ^Z undo, ^Y redo, ^F find, ^G find again.
    The file is one text. An edit replaces some bytes of it with others; undo does the opposite. */
 #include "../args.h"
 #include "../file.h"
@@ -27,6 +27,16 @@ struct editor {
   size_t cursor, top, left;
   int rows, columns, quitting, done;
 };
+
+/* The checker proves this frees everything e owns: leave a field out and it rejects the return. */
+static void editor_free(struct editor *_Empties e) {
+  text_free(&e->doc);
+  text_free(&e->history.bytes);
+  changes_free(&e->history.changes);
+  text_free(&e->screen);
+  text_free(&e->find);
+  text_free(&e->message);
+}
 
 enum key { KEY_END = -1, KEY_UP = 1000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_LAST, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_DELETE, KEY_OTHER };
 #define CTRL_KEY(c) ((c) & 0x1f)
@@ -289,12 +299,12 @@ static void press(struct editor *e, int k, const char *__null_terminated path) {
       text_set(&e->message, STR("could not save"));
     }
     break;
-  case CTRL_KEY('q'):
+  case CTRL_KEY('x'): // not ^Q: VS Code's terminal takes ^Q and quits VS Code
     if (e->history.saved == e->history.now || was_quitting) {
       e->done = 1;
     } else {
       e->quitting = 1;
-      text_set(&e->message, STR("not saved; ^Q again to quit"));
+      text_set(&e->message, STR("not saved; ^X again to quit"));
     }
     break;
   case '\r':
@@ -313,7 +323,7 @@ int main(int argc, char *__null_terminated *__counted_by(argc) argv) {
     return fputs("usage: edit FILE\n", stderr), 1;
   struct editor e = {.rows = 24, .columns = 80};
   (void)file_read(argv[1], &e.doc); /* a new file starts empty */
-  text_set(&e.message, STR("^S save  ^Q quit  ^Z undo  ^Y redo  ^F find"));
+  text_set(&e.message, STR("^S save  ^X quit  ^Z undo  ^Y redo  ^F find"));
   struct termios before;
   int raw = terminal_raw(&before);
   while (!e.done) {
@@ -324,11 +334,6 @@ int main(int argc, char *__null_terminated *__counted_by(argc) argv) {
   fputs("\x1b[2J\x1b[H", stdout);
   if (raw)
     terminal_restore(&before);
-  text_free(&e.doc);
-  text_free(&e.history.bytes);
-  changes_free(&e.history.changes);
-  text_free(&e.screen);
-  text_free(&e.find);
-  text_free(&e.message);
+  editor_free(&e);
   return 0;
 }

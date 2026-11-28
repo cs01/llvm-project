@@ -36,7 +36,7 @@ for (let r = 0; r < +rounds; r++) {
       default: { const c = "xyz \t"[rnd(5)]; out += c; rep(cur, 0, c); }
     }
   }
-  const p = Bun.spawnSync([`${port}/edit`, f], { stdin: Buffer.from(out + "\x13\x11"), timeout: 20000 });
+  const p = Bun.spawnSync([`${port}/edit`, f], { stdin: Buffer.from(out + "\x13\x18"), timeout: 20000 });
   const got = readFileSync(f, "utf8");
   if (p.exitCode === 0 && got === doc) same++;
   else if (bad++ < 3) console.log(r, p.exitCode, p.signalCode, JSON.stringify(out.slice(0, 200)), JSON.stringify(got.slice(0, 80)), JSON.stringify(doc.slice(0, 80)));
