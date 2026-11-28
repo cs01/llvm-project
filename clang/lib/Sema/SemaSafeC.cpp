@@ -380,9 +380,9 @@ const SafeCDiagInfo SafeCDiagTable[] = {
      "%0 is guarded by a lock, and a pointer to it kept here could be used "
      "without the lock; pass '&%0' directly to the function that needs it"},
     {"owned-in-union", false,
-     "%0 is an '_Owned' member of an untagged union, so another member could "
-     "read and free the same pointer; tag the union ('_Tagged_by', '_When'), "
-     "or keep the owner outside it"},
+     "%0 is an '_Owned' member of a union, so another member could read and "
+     "free the same pointer (a tag does not make a union of pointers checked); "
+     "use a struct with one field per member and leave the others null"},
     {"wide-format", false,
      "%0 is not checked: nothing compares its arguments with its format (wide "
      "formats have no checking in the compiler); format with 'snprintf' and "

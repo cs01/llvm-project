@@ -27,3 +27,5 @@ struct _Capability("mutex") mtx { int state; }; struct mtx stats_lock; int hits 
 void bump(void) _Requires(&stats_lock);
 _Trusted void swap(struct node *a, struct node *b);
 int first(va_list ap) { int v; __unsafe { v = va_arg(ap, int); } return v; }
+void tail(const unsigned char *__counted_by(n) out, size_t n, size_t at) { _Slice(const unsigned char, from, out, at, 4); (void)from; }
+__unsafe _No_bounds_checks static void zero(int *__counted_by(n) p, size_t n) { for (size_t i = 0; i < n; i++) p[i] = 0; }
