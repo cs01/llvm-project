@@ -1780,7 +1780,11 @@ Value *ScalarExprEmitter::EmitScalarCast(Value *Src, QualType SrcType,
     // If we can't recognize overflow as undefined behavior, assume that
     // overflow saturates. This protects against normal optimizations if we are
     // compiling with non-standard FP semantics.
-    if (!CGF.CGM.getCodeGenOpts().StrictFloatCastOverflow) {
+    // Safe C saturates, as Rust's 'as' does: an out-of-range value is
+    // undefined in C, so LLVM may assume (unsigned short)1e9f fits and drop
+    // the bounds checks that depend on it.
+    if (!CGF.CGM.getCodeGenOpts().StrictFloatCastOverflow ||
+        CGF.getLangOpts().SafeC) {
       llvm::Intrinsic::ID IID =
           IsSigned ? llvm::Intrinsic::fptosi_sat : llvm::Intrinsic::fptoui_sat;
       return Builder.CreateCall(CGF.CGM.getIntrinsic(IID, {DstTy, SrcTy}), Src);
@@ -2300,7 +2304,14 @@ Value *ScalarExprEmitter::VisitConvertVectorExpr(ConvertVectorExpr *E) {
   } else if (isa<llvm::IntegerType>(DstEltTy)) {
     assert(SrcEltTy->isFloatingPointTy() && "Unknown real conversion");
     CodeGenFunction::CGFPOptionsRAII FPOptions(CGF, E);
-    if (DstEltType->isSignedIntegerOrEnumerationType())
+    bool Signed = DstEltType->isSignedIntegerOrEnumerationType();
+    if (CGF.getLangOpts().SafeC) // saturating, as for scalars
+      Res = Builder.CreateCall(
+          CGF.CGM.getIntrinsic(Signed ? llvm::Intrinsic::fptosi_sat
+                                      : llvm::Intrinsic::fptoui_sat,
+                               {DstTy, Src->getType()}),
+          Src);
+    else if (Signed)
       Res = Builder.CreateFPToSI(Src, DstTy, "conv");
     else
       Res = Builder.CreateFPToUI(Src, DstTy, "conv");
@@ -3302,7 +3313,16 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
     if (E->getType()->isVectorType() && DestTy->isVectorType()) {
       // TODO: Support constrained FP intrinsics.
       QualType DstElTy = DestTy->castAs<VectorType>()->getElementType();
-      if (DstElTy->isSignedIntegerOrEnumerationType())
+      bool Signed = DstElTy->isSignedIntegerOrEnumerationType();
+      if (CGF.getLangOpts().SafeC) { // saturating, as for scalars
+        Value *V = Visit(E);
+        return Builder.CreateCall(
+            CGF.CGM.getIntrinsic(Signed ? llvm::Intrinsic::fptosi_sat
+                                        : llvm::Intrinsic::fptoui_sat,
+                                 {ConvertType(DestTy), V->getType()}),
+            V);
+      }
+      if (Signed)
         return Builder.CreateFPToSI(Visit(E), ConvertType(DestTy), "conv");
       return Builder.CreateFPToUI(Visit(E), ConvertType(DestTy), "conv");
     }
