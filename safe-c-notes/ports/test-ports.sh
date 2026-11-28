@@ -9,7 +9,8 @@ out=$(mktemp -d)
 fail=0
 # The vendored safec.h copies (for compilers without Safe C) must match the
 # real one, or the non-Safe-C builds test a different header.
-for copy in "$here"/cjson/safec.h "$here"/jsmn/safec.h "$here"/lz4/safec.h "$here"/inih/safec.h "$here"/parson/safec.h "$here"/puff/safec.h "$here"/zlib/safec.h "$here"/../../safe-c-std/safec.h; do
+# Every copy, by glob: a list by hand missed heatshrink, lwrb and minmea (stale until 2026-11-27).
+for copy in "$here"/*/safec.h "$here"/../../safe-c-std/safec.h; do
   cmp -s "$copy" "$here/../../clang/lib/Headers/safec.h" ||
     { echo "stale: $copy (cp clang/lib/Headers/safec.h there)"; fail=1; }
 done

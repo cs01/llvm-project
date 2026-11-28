@@ -17,6 +17,13 @@
 #ifndef __SAFEC_H
 #define __SAFEC_H
 
+/* VS Code's IntelliSense parses with its own front end, which says it is clang
+   but rejects many of the marks. It gets plain C: every mark empty, as for gcc.
+   The compiler, not the editor, checks Safe C. */
+#if defined(__INTELLISENSE__)
+#define __SAFEC_EDITOR 1
+#endif
+
 
 /* What you annotate. One line per annotation; the README's table is generated
    from these lines (clang/utils/safe-c/gen-readme.ts), so keep them current.
@@ -43,7 +50,7 @@
 
 /* Bounds annotations: Apple's ptrcheck.h defines them, and defines them as
    nothing when bounds safety is off. Without ptrcheck.h, do the same here. */
-#if defined(__has_include)
+#if defined(__has_include) && !defined(__SAFEC_EDITOR)
 #if __has_include(<ptrcheck.h>)
 #include <ptrcheck.h>
 #define __SAFEC_HAVE_PTRCHECK 1
@@ -144,7 +151,7 @@ char *getenv(const char *__null_terminated);
 /* __unsafe marks a block or a function in which Safe C's own rules are not
    enforced: `__unsafe { ... }` or `__unsafe int f(void) { ... }`. Elsewhere
    it expands to nothing, and `__unsafe { ... }` is an ordinary block. */
-#if defined(__has_c_attribute)
+#if defined(__has_c_attribute) && !defined(__SAFEC_EDITOR)
 #if __has_c_attribute(clang::suppress)
 #define __unsafe [[clang::suppress("safe-c")]]
 #endif
@@ -157,7 +164,7 @@ char *getenv(const char *__null_terminated);
    bounds, null and integer checks, for an audited hot loop whose own tests already keep every
    access in bounds (say which, in a comment). Use as a last resort for speed;
    the compiler should remove such checks itself. */
-#if defined(__SAFE_C__)
+#if (defined(__SAFE_C__) && !defined(__SAFEC_EDITOR))
 /* Also the trap checks -fsafe-c adds for null dereference and integer UB:
    the same audited promise covers them. */
 #define _No_bounds_checks                                                      \
@@ -172,26 +179,26 @@ char *getenv(const char *__null_terminated);
 /* Nullability qualifiers are Clang keywords; other compilers do not have them. */
 /* On a parameter: the function does not keep the pointer (lets a buffer be
    passed where a terminated string is expected). */
-#if defined(__clang__)
+#if (defined(__clang__) && !defined(__SAFEC_EDITOR))
 #define _Noescape __attribute__((noescape))
 /* Pointer kinds go right after the '*' they describe, so a pointer to
    owned pointers is 'char *_Owned *_Owned items'.
    On a parameter, owned means the function takes ownership. */
-#if defined(__SAFE_C__)
+#if (defined(__SAFE_C__) && !defined(__SAFEC_EDITOR))
 #define _Owned [[clang::annotate_type("safec_owned")]]
 #else /* plain clang: [[]] after _Nullable would not parse */
 #define _Owned
 #endif
 /* On a field or result: points only at static data (string literals,
    globals, functions), like Rust's &'static. */
-#if defined(__SAFE_C__)
+#if (defined(__SAFE_C__) && !defined(__SAFEC_EDITOR))
 #define _Static [[clang::annotate_type("safec_static")]]
 #else /* plain clang: [[]] after _Nullable would not parse */
 #define _Static
 #endif
 /* On a parameter: the function leaves what the struct's fields own freed,
    and its callers know it: void text_free(struct text *_Empties t). */
-#if defined(__SAFE_C__)
+#if (defined(__SAFE_C__) && !defined(__SAFEC_EDITOR))
 #define _Empties [[clang::annotate_type("safec_empties")]]
 #else
 #define _Empties
@@ -201,7 +208,7 @@ char *getenv(const char *__null_terminated);
 #define _Trusted __attribute__((annotate("safec_trusted")))
 /* A pointer kept for its value: stored, copied and compared freely, followed
    only inside a _Trusted function. */
-#if defined(__SAFE_C__)
+#if (defined(__SAFE_C__) && !defined(__SAFEC_EDITOR))
 #define _Unchecked [[clang::annotate_type("safec_unchecked")]]
 #else /* plain clang: [[]] after _Nullable would not parse */
 #define _Unchecked
@@ -209,14 +216,14 @@ char *getenv(const char *__null_terminated);
 /* On a struct: holds borrows, so it lives only in locals and parameters and
    ends with what it borrows. Behind a pointer it may be changed only if it has
    one pointer, which stays inside what it pointed into. */
-#if defined(__clang__)
+#if (defined(__clang__) && !defined(__SAFEC_EDITOR))
 #define _View __attribute__((annotate("safec_view")))
 #else
 #define _View
 #endif
 /* Move an owned pointer out of a field or global, leaving null (and a zero
    count): free(_Take(n->next)). Like Rust's Option::take. */
-#if defined(__SAFE_C__)
+#if (defined(__SAFE_C__) && !defined(__SAFEC_EDITOR))
 #define _Take(lv) __builtin_safec_take(lv)
 #else /* clang without Safe C has no builtin; lv is evaluated twice */
 #define _Take(lv) ({ __typeof__(lv) __safec_t = (lv); (lv) = 0; __safec_t; })
@@ -233,7 +240,7 @@ char *getenv(const char *__null_terminated);
 #define _Take(lv) ({ __typeof__(lv) __safec_t = (lv); (lv) = 0; __safec_t; })
 #endif
 
-#if !defined(__clang__)
+#if !(defined(__clang__) && !defined(__SAFEC_EDITOR))
 #define _Nonnull
 #define _Nullable
 #define _Null_unspecified
@@ -244,6 +251,16 @@ char *getenv(const char *__null_terminated);
    new values are read, and checked against each other, before either is set. */
 #define _Set(ptr, count, new_ptr, new_count) \
   ((void)((ptr) = (new_ptr), (count) = (new_count)))
+
+/* A slice: n elements of a buffer from index start, bounds-checked once where
+   it is made, so a loop over it needs no check per element:
+     _Slice(const unsigned char, from, s->out, s->outcnt - dist, len);
+     for (size_t i = 0; i < from_n; i++) ...
+   Declares the pointer name and its count name_n. A slice that does not fit
+   in the buffer stops the program where it is made. */
+#define _Slice(T, name, base, start, n) \
+  __SIZE_TYPE__ name##_n = (n);         \
+  T *__counted_by(name##_n) name = (base) + (start)
 
 /* Tagged unions, like Rust's enums with data:
      struct shape {
@@ -256,7 +273,7 @@ char *getenv(const char *__null_terminated);
    _Tagged_by names the sibling field holding the tag; _When lists the tag
    values for which a member is live. A switch on the tag must handle every
    value (or have a default). */
-#if defined(__clang__)
+#if (defined(__clang__) && !defined(__SAFEC_EDITOR))
 #define _Tagged_by(f) __attribute__((annotate("safec_tagged_by", #f)))
 #define _When(...) __attribute__((annotate("safec_when", __VA_ARGS__)))
 #else
@@ -271,7 +288,7 @@ char *getenv(const char *__null_terminated);
      void bump(void) _Requires(lock);     callers must hold lock
    Lock types are declared with _Capability("mutex"); their lock and unlock
    functions with _Acquires(m) and _Releases(m). */
-#if defined(__clang__)
+#if (defined(__clang__) && !defined(__SAFEC_EDITOR))
 #define _Capability(name) __attribute__((capability(name)))
 #define _Guarded_by(m) __attribute__((guarded_by(m)))
 #define _Pt_guarded_by(m) __attribute__((pt_guarded_by(m)))
