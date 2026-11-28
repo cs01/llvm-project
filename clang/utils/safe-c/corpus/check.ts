@@ -95,10 +95,11 @@ async function traps(name: string): Promise<boolean> {
     const b = Bun.spawn([cc, "-fsafe-c", "-w", o, "-isysroot", sdk, "-I", std, join(dir, name), "-o", exe], { stdout: "ignore", stderr: "ignore" });
     // Refused at link (the type guard on a function declared with another prototype): stopped, nothing to run.
     if ((await b.exited) !== 0) return true;
-    const r = Bun.spawn(["perl", "-e", "alarm 20; exec @ARGV", exe], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const r = Bun.spawn(["perl", "-e", "alarm 20; exec @ARGV", exe], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const err = await new Response(r.stderr).text();
     await r.exited;
-    // The same two signals as trapped.sh (not SIGABRT: macOS malloc aborts on a double free).
-    if (!["SIGTRAP", "SIGILL"].includes(r.signalCode ?? "")) return false;
+    // As trapped.sh: a trap and the panic message (macOS 26 malloc also traps, on a double free).
+    if (!["SIGTRAP", "SIGILL"].includes(r.signalCode ?? "") || !/^panicked /m.test(err)) return false;
   }
   return true;
 }
