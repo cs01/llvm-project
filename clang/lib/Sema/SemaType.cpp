@@ -4307,6 +4307,10 @@ static void
 checkNullabilityConsistency(Sema &S, SimplePointerKind pointerKind,
                             SourceLocation pointerLoc,
                             SourceLocation pointerEndLoc = SourceLocation()) {
+  // Under Safe C an unmarked pointer is _Nonnull, so there is no missing
+  // nullability to complain about (assume_nonnull headers warned on T **).
+  if (S.getLangOpts().SafeC)
+    return;
   // Determine which file we're performing consistency checking for.
   FileID file = getNullabilityCompletenessCheckFileID(S, pointerLoc);
   if (file.isInvalid())
