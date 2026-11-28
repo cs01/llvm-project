@@ -1,6 +1,6 @@
 // Every use of a[i] is checked, not only plain loads and stores. The increments
 // and parenthesized stores wrote out of bounds silently before.
-// RUN: %clang_cc1 -fsafe-c -fbounds-safety -w -O0 -triple arm64-apple-macosx -emit-llvm %s -o - | FileCheck %s
+// RUN: %clang_cc1 -mllvm -safec-panic-messages=false -fsafe-c -fbounds-safety -w -O0 -triple arm64-apple-macosx -emit-llvm %s -o - | FileCheck %s
 // CHECK-LABEL: define {{.*}} @f1(
 // CHECK: call void @llvm.ubsantrap
 // CHECK: ret i32

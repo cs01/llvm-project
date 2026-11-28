@@ -85,6 +85,14 @@ llvm::cl::opt<bool> ClBoundsSafetySoftTrapPreserveAllCC(
                    "soft trap function calls on x86_64 and arm64"));
 // TO_UPSTREAM(BoundsSafety) OFF
 
+// Safe C: a failed check calls __safec_panic (safec.h) with where and why, as
+// a Rust panic prints them, instead of a bare trap instruction. It never
+// returns, so this is still a trap, unlike the soft traps -fsafe-c forbids.
+llvm::cl::opt<bool> ClSafeCPanic(
+    "safec-panic-messages", llvm::cl::init(true), llvm::cl::Optional,
+    llvm::cl::desc("Under -fsafe-c, a failed run-time check prints where and "
+                   "why before it stops; false gives a bare trap"));
+
 } // namespace clang
 
 //===--------------------------------------------------------------------===//
@@ -5248,6 +5256,40 @@ void CodeGenFunction::EmitUnreachable(SourceLocation Loc) {
   Builder.CreateUnreachable();
 }
 
+/// void __safec_panic(const char *msg, size_t len): flushes stdio so what the
+/// program printed comes first, writes msg to stderr, then traps. A trap, not
+/// abort(): SIGTRAP says Safe C stopped it, where SIGABRT could be malloc
+/// catching a double free (the hole gates tell them apart this way). Emitted into
+/// each module (linkonce_odr, hidden), not taken from a header or runtime
+/// library: Safe C has neither, and a header body would be checked as Safe C.
+static llvm::Function *getSafeCPanic(CodeGenModule &CGM) {
+  llvm::Module &M = CGM.getModule();
+  if (llvm::Function *F = M.getFunction("__safec_panic"))
+    return F;
+  llvm::LLVMContext &Ctx = CGM.getLLVMContext();
+  auto *F = llvm::Function::Create(
+      llvm::FunctionType::get(CGM.VoidTy, {CGM.Int8PtrTy, CGM.SizeTy}, false),
+      llvm::GlobalValue::LinkOnceODRLinkage, "__safec_panic", M);
+  F->setVisibility(llvm::GlobalValue::HiddenVisibility);
+  F->setDoesNotReturn();
+  F->setDoesNotThrow();
+  F->addFnAttr(llvm::Attribute::Cold);
+  F->addFnAttr(llvm::Attribute::NoInline);
+  llvm::IRBuilder<> B(llvm::BasicBlock::Create(Ctx, "", F));
+  llvm::FunctionCallee Flush = M.getOrInsertFunction(
+      "fflush", llvm::FunctionType::get(CGM.IntTy, {CGM.Int8PtrTy}, false));
+  llvm::FunctionCallee Write = M.getOrInsertFunction(
+      "write", llvm::FunctionType::get(CGM.IntPtrTy,
+                                       {CGM.IntTy, CGM.Int8PtrTy, CGM.SizeTy},
+                                       false));
+  B.CreateCall(Flush, {llvm::ConstantPointerNull::get(CGM.Int8PtrTy)});
+  B.CreateCall(Write, {llvm::ConstantInt::get(CGM.IntTy, 2), F->getArg(0),
+                       F->getArg(1)});
+  B.CreateCall(CGM.getIntrinsic(llvm::Intrinsic::trap))->setDoesNotReturn();
+  B.CreateUnreachable();
+  return F;
+}
+
 void CodeGenFunction::EmitTrapCheck(llvm::Value *Checked,
                                     SanitizerHandler CheckHandlerID,
                                     bool NoMerge, const TrapReason *TR,
@@ -5262,6 +5304,9 @@ void CodeGenFunction::EmitTrapCheck(llvm::Value *Checked,
   llvm::BasicBlock *&TrapBB = TrapBBs[CheckHandlerID];
 
   llvm::DILocation *TrapLocation = Builder.getCurrentDebugLocation();
+  // The check's own line, before TrapLocation gains the trap-reason frame.
+  llvm::DILocation *CheckLocation = TrapLocation;
+  bool SafeCPanic = getLangOpts().SafeC && ClSafeCPanic;
   llvm::StringRef TrapMessage;
   llvm::StringRef TrapCategory;
   /* TO_UPSTREAM(BoundsSafety) ON*/
@@ -5296,6 +5341,8 @@ void CodeGenFunction::EmitTrapCheck(llvm::Value *Checked,
 
   NoMerge = NoMerge || !CGM.getCodeGenOpts().isOptimizedBuild() ||
             (CurCodeDecl && CurCodeDecl->hasAttr<OptimizeNoneAttr>());
+  // Each check says its own line, so none can share another's trap block.
+  NoMerge |= SafeCPanic;
 
   llvm::MDBuilder MDHelper(getLLVMContext());
 
@@ -5415,6 +5462,32 @@ void CodeGenFunction::EmitTrapCheck(llvm::Value *Checked,
         FnType, CGM.getCodeGenOpts().TrapFuncName);
       TrapCall = EmitNounwindRuntimeCall(TrapFunc, {TrapID});
       Builder.CreateBr(Cont);
+    } else if (SafeCPanic) {
+      // __safec_panic(msg, len), noreturn; msg is the whole text:
+      // "panicked at FILE:LINE:COL:\nCATEGORY: MESSAGE\n".
+      std::string Msg;
+      llvm::raw_string_ostream OS(Msg);
+      OS << "panicked ";
+      if (CheckLocation)
+        OS << "at " << CheckLocation->getFilename() << ":"
+           << CheckLocation->getLine() << ":" << CheckLocation->getColumn();
+      else
+        OS << "in '" << CurFn->getName() << "' (build with -g for the line)";
+      OS << ":\n";
+      if (!TrapCategory.empty())
+        OS << TrapCategory << (TrapMessage.empty() ? "" : ": ");
+      OS << (TrapMessage.empty() && TrapCategory.empty() ? "check failed"
+                                                         : TrapMessage)
+         << "\n";
+      TrapCall = EmitNounwindRuntimeCall(
+          getSafeCPanic(CGM),
+          {CGM.GetOrCreateGlobalStr(Msg, Builder, "safec.panic"),
+           llvm::ConstantInt::get(CGM.SizeTy, Msg.size())});
+      TrapCall->setDoesNotReturn();
+      TrapCall->addFnAttr(llvm::Attribute::NoMerge);
+      auto Unreachable = Builder.CreateUnreachable();
+      if (!Annotation.empty())
+        Unreachable->addAnnotationMetadata(Annotation);
     } else {
       if (CGM.getCodeGenOpts().SanitizeTrapLoop)
         TrapCall =
