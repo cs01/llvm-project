@@ -98,10 +98,16 @@ static inline str_long str_int(struct str s) {
   return OK(str_long, minus ? v : -v);
 }
 
+/* A growable byte buffer, like Rust's Vec<u8>. The compiler checks that p owns
+   its memory (freed once, never copied), that p is set only together with cap,
+   and that every p[i] is inside p[0..cap) (at compile time, or a trap when it
+   runs). len <= cap is kept by these functions, not by the compiler, so they
+   check it again before trusting it; a wrong len can stop the program but
+   cannot read past the buffer. */
 struct text {
-  size_t cap;
-  char *_Owned _Nullable __counted_by(cap) p;
-  size_t len;
+  size_t cap;                                 /* bytes p points to */
+  char *_Owned _Nullable __counted_by(cap) p; /* NULL until the first add */
+  size_t len;                                 /* bytes in use, from p[0] */
 };
 
 static inline struct str text_str(const struct text *t) {
