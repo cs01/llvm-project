@@ -79,13 +79,19 @@ function borrow(q: string, sl: string): string {
   return pick(opts);
 }
 
+// A copy of a statement gets fresh label names, the same for its goto and label.
+function relabel(s: string): string {
+  const m = new Map<string, string>();
+  return s.replace(/\b[LM]\d+\b/g, (x) => { if (!m.has(x)) m.set(x, `M${++lab}`); return m.get(x)!; });
+}
+
 function wrap(s: string, d = 0): string {
   if (d > 1) return s;
   switch (rnd(6)) {
     case 0: return `if (${pick(["n", "k == 0", "n > 0", "sink >= 0"])}) { ${wrap(s, d + 1)} }`;
     case 1: return `for (int i${d} = 0; i${d} < ${1 + rnd(2)}; i${d}++) { ${wrap(s, d + 1)} }`;
     // (the copy in 'default' gets labels of its own)
-    case 2: return `switch (n) { case 1: ${wrap(s, d + 1)} break; default: ${s.replace(/\bL(\d+)\b/g, "M$1")} break; }`;
+    case 2: return `switch (n) { case 1: ${wrap(s, d + 1)} break; default: ${relabel(s)} break; }`;
     case 3: return `do { ${wrap(s, d + 1)} } while (0);`;
     default: return s;
   }
