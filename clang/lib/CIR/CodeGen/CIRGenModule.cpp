@@ -1711,6 +1711,7 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
       } else {
         errorNYI(vd->getSourceRange(),
                  "emitGlobalVarDefinition: static initializer");
+        return; // (there is no initializer to go on with)
       }
     } else {
       init = initializer;
