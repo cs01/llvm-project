@@ -18641,11 +18641,16 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
   if (getLangOpts().SafeC && FD &&
       llvm::any_of(FD->specific_attrs<AnnotateAttr>(), [](const AnnotateAttr *A) {
         return A->getAnnotation() == "safec_no_bounds_checks";
-      }) &&
-      !llvm::any_of(FD->specific_attrs<SuppressAttr>(), [](const SuppressAttr *A) {
-        return llvm::is_contained(A->diagnosticIdentifiers(), "safe-c");
-      }))
-    SafeCDiag(FD->getLocation(), "no-bounds-checks-needs-unsafe") << FD;
+      })) {
+    if (!llvm::any_of(FD->specific_attrs<SuppressAttr>(), [](const SuppressAttr *A) {
+          return llvm::is_contained(A->diagnosticIdentifiers(), "safe-c");
+        }))
+      SafeCDiag(FD->getLocation(), "no-bounds-checks-needs-unsafe") << FD;
+    else if (Body)
+      // The '__unsafe' is what lets this function drop its checks, so it is
+      // used even when the body has nothing else Safe C would reject.
+      noteSafeCUnsafeRegionUsed(Body->getBeginLoc());
+  }
   if (getLangOpts().SafeC && FD && Body &&
       !SourceMgr.isInSystemHeader(FD->getLocation()))
     checkSafeCPointerKindsIn(*this, Body);
