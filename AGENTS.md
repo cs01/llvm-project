@@ -5,7 +5,7 @@ after freeing it, run off a buffer, follow a null pointer or read the wrong unio
 [safe-c-docs/rules.md](safe-c-docs/rules.md) (the rules) and [safe-c-docs/later.md](safe-c-docs/later.md) (what waits).
 
 This file is for anyone pointing an agent at the repo. It says what is in scope, where the code is, and how a change is judged.
-A change is judged only by the gates below, so read that part twice.
+A change is judged by the gates below.
 
 ## What matters, in order
 
@@ -36,12 +36,14 @@ A language change (a new mark, a rule that accepts more code) starts as an issue
 |---|---|
 | `clang/lib/Sema/SemaSafeC.cpp` | Type-level rules (bounds, null, casts, unions, library functions), and the table of every Safe C error message |
 | `clang/lib/Sema/SafeCState.h` | Per-file state for those rules |
+| `clang/lib/Sema/SemaSafeCTags.cpp` | Tagged unions (`_Tagged_by`, `_When`): which member a read may use |
 | `clang/lib/CIR/FrontendAction/SafeCOwnership.cpp` | Ownership: use after free, double free, leaks, borrows, on ClangIR |
+| `clang/lib/CIR/FrontendAction/SafeCOwnershipRules.h` | The ownership checks on declarations (marks, library contracts), used by `SafeCOwnership.cpp` |
 | `clang/lib/Headers/safec.h` | The marks (`_Owned`, `_Nullable`, ...); `safe-c-std/safec.h` is a copy for other compilers and must stay identical |
 | `safe-c-std/` | Safe library headers (`text.h`, `vec.h`, `json.h`, ...), programs written with them, misuse tests |
 | `safe-c-lean/` | Lean 4 model of the rules and its soundness theorem |
 | `clang/test/*/safe-c-*` | lit tests, one per rule |
-| `clang/utils/safe-c/` | The gates: corpus, holes, CVE replay, libc check, docs check |
+| `clang/utils/safe-c/` | The gates: corpus, holes, CVE replay, libc check, docs check; `ref-flags` is the ASan build every hole judge compares against |
 
 New errors go in the table in `SemaSafeC.cpp` and are issued with `S.SafeCDiag(Loc, "key")`. Do not add Safe C diagnostics to
 `DiagnosticSemaKinds.td` or state to `Sema.h`: an edit there rebuilds most of Clang (10 minutes) where a table entry takes seconds.
