@@ -131,6 +131,12 @@ public:
 
   mlir::Type convertRecordDeclType(const clang::RecordDecl *recordDecl);
 
+  /// The record type already made for this record, or null; never makes one.
+  cir::RecordType lookupRecordDeclType(const clang::RecordDecl *recordDecl) {
+    return recordDeclTypes.lookup(
+        astContext.getCanonicalTagType(recordDecl).getTypePtr());
+  }
+
   std::unique_ptr<CIRGenRecordLayout>
   computeRecordLayout(const clang::RecordDecl *rd, cir::RecordType *ty);
 

@@ -41,6 +41,12 @@ const Expr *peel(const Expr *E);
 /// The local a place is reached from ('l' in 'l->head->next'), or null.
 const VarDecl *rootVar(const Expr *E);
 
+/// Two definitions of one struct (C23 lets a struct be defined again in
+/// another scope): the same fields, each written the same way, with every
+/// mark ('_Owned', '__counted_by', nullability) and bit-field width. Clang's
+/// own compatibility check ignores the marks.
+bool sameStructWritten(const RecordDecl *A, const RecordDecl *B);
+
 } // namespace safec
 } // namespace clang
 

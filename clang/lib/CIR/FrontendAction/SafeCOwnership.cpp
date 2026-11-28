@@ -1271,6 +1271,15 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
       }
     O.N[Arg] = NN;
   }
+  // An owner known null on this path points to nothing, so it has no fields
+  // that own anything ('if (x) free(_Take(x->q)); free(x);'). Applied to
+  // every state that reaches a block, the first one too, so a block's state
+  // does not change when the same path reaches it again.
+  for (auto &KV : O.F)
+    if (const Node *N = node(O, KV.first); N && N->K == Node::Own && N->Null) {
+      KV.second = Fields();
+      KV.second.AllEmpty = true;
+    }
   auto It = In.find(To);
   if (It == In.end()) {
     In.try_emplace(To, std::move(O));
@@ -1316,12 +1325,14 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
     } else if (X.sameAs(*Y)) {
       J = X;
       J.Capable = X.Capable && Y->Capable;
-    } else if (X.K == Node::Static && Y->K == Node::Borrow) {
-      J = *Y;
-      J.hang(Y->Parent);
-    } else if (Y->K == Node::Static && X.K == Node::Borrow) {
-      J = X;
-      J.hang(X.Parent);
+    } else if ((X.K == Node::Static && Y->K == Node::Borrow) ||
+               (Y->K == Node::Static && X.K == Node::Borrow)) {
+      // Static on one path, a borrow on the other ('s = c ? text_str(&e->msg)
+      // : STR("")'): the borrow, still of the same field, since static memory
+      // is in no field of anything; but no longer the very pointer its parent
+      // is.
+      J = X.K == Node::Static ? *Y : X;
+      J.Same = false;
     } else if (X.K == Node::Borrow && Y->K == Node::Borrow) {
       SmallVector<Value, 8> AX = ancestors(Was, K), AY = ancestors(O, K);
       auto C = llvm::find_if(AX, [&](Value A) { return llvm::is_contained(AY, A); });
@@ -1631,7 +1642,16 @@ void FunctionCheck::cast(cir::CastOp Op) {
     Vals[Res] = V;
     return;
   }
-  if (F == T) {
+  // Two definitions of one struct (C23): one type, if written the same way.
+  auto SameStruct = [&] {
+    auto RF = mlir::dyn_cast<cir::RecordType>(F), RT = mlir::dyn_cast<cir::RecordType>(T);
+    if (!RF || !RT || !RF.getName() || !RT.getName())
+      return false;
+    auto IF = Records.find(RF.getName().getValue()), IT = Records.find(RT.getName().getValue());
+    return IF != Records.end() && IT != Records.end() &&
+           safec::sameStructWritten(IF->second, IT->second);
+  };
+  if (F == T || SameStruct()) {
     if (V.K == Val::Owner)
       return Rename(V);
     if (V.K == Val::OwnerOf) {
@@ -3078,22 +3098,33 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
   if (Diags.hasErrorOccurred())
     return;
   FileRules R(CI.getSema(), CI.getHeaderSearchOpts().ResourceDir);
+  // Every struct definition, and later each by the name of its CIR type. Not
+  // by its own name: two functions can each define a different 'struct A',
+  // and CIR calls the second "A.0".
   llvm::StringMap<const RecordDecl *> Records;
+  SmallVector<const RecordDecl *, 32> Defs;
   SmallVector<const FunctionDecl *, 32> Functions;
   struct Collect : RecursiveASTVisitor<Collect> {
-    llvm::StringMap<const RecordDecl *> &Records;
-    explicit Collect(llvm::StringMap<const RecordDecl *> &M) : Records(M) {}
+    SmallVectorImpl<const RecordDecl *> &Defs;
+    explicit Collect(SmallVectorImpl<const RecordDecl *> &D) : Defs(D) {}
+    llvm::SmallPtrSet<const RecordDecl *, 32> Seen;
+    void add(const RecordDecl *RD) {
+      if (RD->isThisDeclarationADefinition() && Seen.insert(RD).second)
+        Defs.push_back(RD);
+    }
     bool VisitRecordDecl(RecordDecl *RD) {
-      if (!RD->isThisDeclarationADefinition())
-        return true;
-      StringRef N = RD->getName();
-      if (N.empty() && RD->getTypedefNameForAnonDecl())
-        N = RD->getTypedefNameForAnonDecl()->getName();
-      if (!N.empty())
-        Records[N] = RD;
+      add(RD);
       return true;
     }
-  } C(Records);
+    // A struct defined in a parameter list ('void f(struct P {...} *p)') is
+    // in the function's own scope, which the traversal does not walk.
+    bool VisitFunctionDecl(FunctionDecl *FD) {
+      for (Decl *D : FD->decls())
+        if (auto *RD = dyn_cast<RecordDecl>(D))
+          add(RD);
+      return true;
+    }
+  } C(Defs);
   C.TraverseDecl(Ctx.getTranslationUnitDecl());
 
   for (DeclGroupRef G : Groups)
@@ -3109,9 +3140,9 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
         R.global(VD);
       }
     }
-  for (auto &KV : Records)
-    if (R.mine(KV.second))
-      for (const FieldDecl *F : KV.second->fields())
+  for (const RecordDecl *RD : Defs)
+    if (R.mine(RD))
+      for (const FieldDecl *F : RD->fields())
         R.field(F);
   if (Diags.hasErrorOccurred())
     return;
@@ -3132,6 +3163,9 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
   Gen.HandleTranslationUnit(Ctx);
   if (Diags.hasErrorOccurred() || !Gen.getModule())
     return;
+  for (const RecordDecl *RD : Defs)
+    if (StringRef N = Gen.getRecordTypeName(RD); !N.empty())
+      Records[N] = RD;
   mlir::PassManager PM(&Gen.getMLIRContext());
   // A jump past a declaration leaves uses its slot does not dominate, which the
   // verifier rejects. Here such a variable is one that may be unset.

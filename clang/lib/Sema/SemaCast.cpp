@@ -15,6 +15,7 @@
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTStructuralEquivalence.h"
+#include "clang/AST/SafeCTypes.h"
 #include "clang/AST/CXXInheritance.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/ExprObjC.h"
@@ -4001,8 +4002,29 @@ static bool isPointerFree(ASTContext &Ctx, QualType T) {
 
 /// Identical types, with nullability counted at every pointer level (the
 /// canonical type drops it): `int *_Nonnull *` is not `int *_Nullable *`.
+/// C23 lets a struct be defined again with the same contents, and the two are
+/// one type ('#define Vec(T) struct Vec_##T {...}' used twice). Clang's
+/// compatibility check ignores Safe C's marks, so this one also wants every
+/// field written the same way: same name, same type with every mark
+/// ('_Owned', '__counted_by', nullability) and the same bit-field width.
+static bool sameC23Struct(ASTContext &Ctx, QualType A, QualType B) {
+  if (!Ctx.getLangOpts().C23)
+    return false;
+  while (A->isPointerType() && B->isPointerType()) {
+    if (A.getLocalQualifiers() != B.getLocalQualifiers())
+      return false;
+    A = A->getPointeeType();
+    B = B->getPointeeType();
+  }
+  const RecordDecl *RA = A->getAsRecordDecl(), *RB = B->getAsRecordDecl();
+  if (!RA || !RB || RA == RB || A.getQualifiers() != B.getQualifiers() ||
+      !Ctx.typesAreCompatible(A.getUnqualifiedType(), B.getUnqualifiedType()))
+    return false;
+  return safec::sameStructWritten(RA, RB);
+}
+
 static bool isSameTypeDeep(ASTContext &Ctx, QualType A, QualType B) {
-  if (!Ctx.hasSameUnqualifiedType(A, B))
+  if (!Ctx.hasSameUnqualifiedType(A, B) && !sameC23Struct(Ctx, A, B))
     return false;
   while (A->isPointerType() && B->isPointerType()) {
     auto NA = A->getNullability(), NB = B->getNullability();

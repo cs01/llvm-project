@@ -76,6 +76,13 @@ bool CIRGenerator::verifyModule() const { return cgm->verifyModule(); }
 
 mlir::ModuleOp CIRGenerator::getModule() const { return cgm->getModule(); }
 
+llvm::StringRef CIRGenerator::getRecordTypeName(const clang::RecordDecl *rd) {
+  // Only a type codegen already made: making one now could reach a type CIR
+  // cannot build (a block pointer field) in a struct nothing uses.
+  cir::RecordType rt = cgm->getTypes().lookupRecordDeclType(rd);
+  return rt && rt.getName() ? rt.getName().getValue() : llvm::StringRef();
+}
+
 const Decl *CIRGenerator::getDeclForMangledName(llvm::StringRef mangledName) {
   GlobalDecl result;
   if (!cgm->lookupRepresentativeDecl(mangledName, result))

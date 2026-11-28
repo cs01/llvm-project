@@ -259,7 +259,7 @@ static parson_bool_t is_decimal(const char *string _Noescape, size_t length);
 static unsigned long hash_string(const char *string _Noescape, size_t n);
 
 /* JSON Object */
-static JSON_Object *_Owned _Nullable json_object_make(JSON_Value * wrapping_value);
+static JSON_Object *_Owned _Nullable json_object_make(JSON_Value *_Nullable wrapping_value);
 static JSON_Status   json_object_grow_and_rehash(JSON_Object * object);
 static size_t        json_object_get_cell_ix(const JSON_Object *object, const char *key _Noescape, size_t key_len, unsigned long hash, parson_bool_t *out_found);
 static JSON_Status   json_object_add(JSON_Object * object, char *_Owned __null_terminated name, JSON_Value *_Owned value);
@@ -267,7 +267,7 @@ static JSON_Value  *_Nullable json_object_getn_value(const JSON_Object *_Nullabl
 static void          json_object_free(JSON_Object *_Nullable _Owned object);
 
 /* JSON Array */
-static JSON_Array *_Owned _Nullable json_array_make(JSON_Value * wrapping_value);
+static JSON_Array *_Owned _Nullable json_array_make(JSON_Value *_Nullable wrapping_value);
 static JSON_Status  json_array_reserve(JSON_Array * array);
 static JSON_Status  json_array_add(JSON_Array * array, JSON_Value *_Owned value);
 static JSON_Status  json_array_resize(JSON_Array * array, size_t new_capacity);
@@ -534,7 +534,7 @@ static unsigned long hash_string(const char *string _Noescape, size_t n) {
 }
 
 /* JSON Object */
-static JSON_Object *_Owned _Nullable json_object_make(JSON_Value * wrapping_value) {
+static JSON_Object *_Owned _Nullable json_object_make(JSON_Value *_Nullable wrapping_value) {
     JSON_Object *_Nullable _Owned new_obj = new_objects(1);
     if (new_obj == NULL) {
         return NULL;
@@ -764,7 +764,7 @@ static void json_object_free(JSON_Object *_Nullable _Owned object) {
 }
 
 /* JSON Array */
-static JSON_Array *_Owned _Nullable json_array_make(JSON_Value * wrapping_value) {
+static JSON_Array *_Owned _Nullable json_array_make(JSON_Value *_Nullable wrapping_value) {
     JSON_Array *_Nullable _Owned new_array = new_arrays(1);
     if (new_array == NULL) {
         return NULL;
@@ -1776,11 +1776,14 @@ void json_value_free(JSON_Value *_Nullable _Owned value) {
     if (!new_value) {
         return NULL;
     }
-    object = json_object_make(new_value);
+    /* The back pointer is set here, not by json_object_make: a call given
+       new_value could have changed what it owns, as far as Safe C knows. */
+    object = json_object_make(NULL);
     if (!object) {
         release_value(new_value);
         return NULL;
     }
+    object->wrapping_value = new_value;
     new_value->type = JSONObject;
     new_value->value.object = object;
     return new_value;
@@ -1792,11 +1795,12 @@ void json_value_free(JSON_Value *_Nullable _Owned value) {
     if (!new_value) {
         return NULL;
     }
-    array = json_array_make(new_value);
+    array = json_array_make(NULL); /* the back pointer below, as for objects */
     if (!array) {
         release_value(new_value);
         return NULL;
     }
+    array->wrapping_value = new_value;
     new_value->type = JSONArray;
     new_value->value.array = array;
     return new_value;

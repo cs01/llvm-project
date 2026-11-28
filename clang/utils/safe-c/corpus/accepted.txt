@@ -2,3 +2,5 @@
 # Format: ACCEPT corpus/path # who, why
 ACCEPT spatial/p/w12/l107.c # claude 2026-11-27: a 128-bit constant count crashed the compiler; it is now checked at run time and this program traps there (count far beyond the array), checked at -O0 and -O2
 ACCEPT spatial/p/w12/l108.c # claude 2026-11-27: same as l107 with a _BitInt(70) count; traps at run time
+ACCEPT attack4/rest/p/b4_qs6.c # claude 2026-11-28: was rejected only because the ownership check could not find its anonymous struct by name; the qsort count 'nel * width' overflows and now traps at run time (count overflow check), checked at -O0 and -O2
+ACCEPT spatial/p/w15/o050_a.c # claude 2026-11-28: was rejected only because an anonymous union had no name to look up; it reads x.a[3] of an int[4], in bounds, no pointers
