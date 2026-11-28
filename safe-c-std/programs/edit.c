@@ -210,9 +210,29 @@ static void draw(struct editor *e) {
     draw_line(&e->screen, str_part(doc, at, end - at), e->left, wide);
     at = end + 1;
   }
-  struct str message = text_str(&e->message);
-  struct str shown = str_part(message, 0, wide);
-  text_add(&e->screen, shown.p, shown.len);
+  /* The bottom row: the message, or the keys when there is none; on the right,
+     the cursor's line and column and how far through the file that line is. */
+  size_t line = 1, lines = 1;
+  for (size_t i = 0; i < doc.len; i++)
+    if (doc.p[i] == '\n')
+      lines++, line += i < e->cursor;
+  char where[64];
+  int w = snprintf(where, sizeof where, "Ln %zu, Col %zu  %zu%%", line, column + 1, line * 100 / lines);
+  size_t right = w > 0 && (size_t)w < sizeof where && (size_t)w < wide ? (size_t)w : 0;
+  /* An if, not a ?: picking the message or the keys: through a ?: the checker
+     cannot tell that the text added is not part of e->screen itself. */
+  struct str shown = STR("^S save  ^X quit  ^Z undo  ^Y redo  ^F find  ^G again");
+  if (e->message.len > 0) {
+    struct str message = str_part(text_str(&e->message), 0, wide - right);
+    text_add(&e->screen, message.p, message.len);
+    shown = message;
+  } else {
+    shown = str_part(shown, 0, wide - right);
+    text_add(&e->screen, shown.p, shown.len);
+  }
+  for (size_t i = shown.len + right; i < wide; i++)
+    text_add(&e->screen, " ", 1);
+  text_add(&e->screen, where, right);
   char at[40];
   int n = snprintf(at, sizeof at, "\x1b[K\x1b[%d;%zuH\x1b[?25h", cursor_row + 1, column - e->left + 1);
   if (n > 0 && (size_t)n < sizeof at)
@@ -323,7 +343,6 @@ int main(int argc, char *__null_terminated *__counted_by(argc) argv) {
     return fputs("usage: edit FILE\n", stderr), 1;
   struct editor e = {.rows = 24, .columns = 80};
   (void)file_read(argv[1], &e.doc); /* a new file starts empty */
-  text_set(&e.message, STR("^S save  ^X quit  ^Z undo  ^Y redo  ^F find"));
   struct termios before;
   int raw = terminal_raw(&before);
   while (!e.done) {
