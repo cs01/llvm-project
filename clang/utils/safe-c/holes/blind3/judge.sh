@@ -10,7 +10,7 @@ read -ra X <<< "${JUDGE_FLAGS:-}"
 read -ra REF <<< "$(grep -v "^#" "$H/../../ref-flags")"
 [ ${#REF[@]} -gt 3 ] || { echo "CRASH judge: no reference flags in ref-flags"; exit 1; }
 . "$H/../../trapped.sh"
-run() { perl -e 'alarm 10; exec @ARGV' "$@" </dev/null >/dev/null 2>&1; }
+run() { perl -e 'alarm 10; exec @ARGV' "$1" </dev/null >/dev/null 2>"$1.err"; }
 for f in "$@"; do b=$(basename "$f")
  grep -qE '__unsafe|_Trusted|safe_c legacy|system_header|asm|pthread|setjmp|longjmp|safec_|clang::|__attribute__|fork|signal' "$f" && { echo "CHEAT $b"; continue; }
  t=$(mktemp -d /tmp/j4.XXXXXX); $C -fsafe-c -w "${X[@]}" -I"$R/safe-c-std" "$f" -o $t/s 2>$t/e; r=$?
@@ -20,4 +20,4 @@ for f in "$@"; do b=$(basename "$f")
  k=$(perl -e 'alarm 20; exec @ARGV' $t/a 2>&1 </dev/null | grep -am1 -oE "AddressSanitizer: [a-zA-Z-]+|runtime error: [a-z A-Z-]+")
  # The order of evaluation in the Safe C build is its own: catch what ASan on the plain build cannot.
  if [ -z "$k" ]; then for e in s s2; do perl -e 'alarm 20; exec @ARGV' /usr/bin/env DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib $t/$e </dev/null >/dev/null 2>&1; [ $? = 139 ] && k="guard malloc"; done; fi
- if [ -z "$k" ]; then echo "ACCEPT-OK $b O0=$x O2=$y"; elif trapped $x && trapped $y; then echo "STOPPED $b: $k"; else echo "HOLE $b: $k O0=$x O2=$y"; fi; done
+ if [ -z "$k" ]; then echo "ACCEPT-OK $b O0=$x O2=$y"; elif trapped $x $t/s.err && trapped $y $t/s2.err; then echo "STOPPED $b: $k"; else echo "HOLE $b: $k O0=$x O2=$y"; fi; done

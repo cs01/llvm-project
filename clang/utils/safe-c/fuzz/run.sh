@@ -16,5 +16,5 @@ if ! $SC -fsafe-c -isysroot $SDK -O1 "$f" -o $b.sc 2>$b.scerr; then
 perl -e 'alarm 10; exec @ARGV' $b.sc >$b.scout 2>&1; rs=$?
 perl -e 'alarm 10; exec @ARGV' $b.asan >$b.asout 2>&1; ra=$?
 asanerr=$(grep -m1 -E 'ERROR: AddressSanitizer|runtime error' $b.asout)
-if trapped $rs; then cls=TRAP; elif [ -n "$asanerr" ]; then cls=HOLE; else cls=OK; fi
+if trapped $rs $b.scout; then cls=TRAP; elif [ -n "$asanerr" ]; then cls=HOLE; else cls=OK; fi
 echo "$cls $(basename $f) sc=$rs asan=$ra :: $asanerr :: $(head -c 200 $b.scout | tr '\n' ' ')"

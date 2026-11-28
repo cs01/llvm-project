@@ -13,6 +13,11 @@ for o in -O0 -O1; do
   /usr/bin/clang "${REF[@]}" $o "$H/ref-selftest.c" -o ref 2>/dev/null && ./ref 2>&1 | grep -q "ERROR: AddressSanitizer: [a-z-]*-buffer-overflow" ||
     { echo "ref-flags at $o: no ASan report on ref-selftest.c"; exit 1; }
 done
+# And the judge: a double free that Safe C did not stop must be a HOLE, not STOPPED.
+cp "$H/judge-selftest.c" .
+v=$(CC_SAFEC="$H/plain-cc.sh" bash "$H/blind3/judge.sh" judge-selftest.c 2>/dev/null </dev/null)
+case "$v" in HOLE*) ;; *) echo "judge self-test: a double free was judged '$v', not HOLE"; exit 1;; esac
+rm judge-selftest.c
 for x in a b c; do
   awk -v pre="$H/pre.h" '/^\/\/\/\//{f=$2".c"; while((getline l < pre)>0) print l > f; close(pre); next}{print > f}' "$H/$x.txt"
 done

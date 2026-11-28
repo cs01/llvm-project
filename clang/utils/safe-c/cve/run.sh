@@ -18,7 +18,7 @@ for f in $T/all/*.c $T/uaf/*.c; do
   n=$((n + 1)); id=$(basename $f .c); kind=$(basename $(dirname $f))
   if ! $C -fsafe-c -w -O2 $f -o $T/b 2>$T/e; then v="REJECTED $id: $(grep -m1 error: $T/e | sed 's/.*error: //' | cut -c1-90)"
   elif [ $kind = uaf ]; then v="MISSED   $id: accepted"; bad=1
-  else $T/b >/dev/null 2>&1; x=$?; trapped $x && v="STOPPED  $id" || { v="MISSED   $id: bad input exit $x"; bad=1; }; fi
+  else $T/b >/dev/null 2>$T/b.err; x=$?; trapped $x $T/b.err && v="STOPPED  $id" || { v="MISSED   $id: bad input exit $x"; bad=1; }; fi
   if good $f; then echo "$v (good input runs)"; else echo "$v; FIXED VERSION FAILS"; bad=1; fi
 done
 echo "$n programs"

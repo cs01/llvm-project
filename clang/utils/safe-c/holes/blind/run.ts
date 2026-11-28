@@ -17,6 +17,6 @@ async function one(p:P){const d=`${D}/b/${p.name}`;mkdirSync(d,{recursive:true})
  const a=await sh([d+"/o0"]),b=await sh([d+"/o2"]);const ref=q.c===0?await sh([d+"/ref"]):{c:"REFCOMPILE",o:"",e:q.e};
  const sm=(ref.e.match(/(ERROR: AddressSanitizer[^\n]{0,60}|runtime error:[^\n]{0,90}|WARNING: ThreadSanitizer[^\n]{0,40}|error:[^\n]*)/)??[""])[0];
  const sig=(x:any)=>typeof x==="string"?x:x;
- const tr=(c:any)=>c==="SIGTRAP"||c==="SIGILL";const trap=tr(a.c)&&tr(b.c);const bad=!trap&&(sm!==""||[a.c,b.c].some(c=>["SIGSEGV","SIGBUS","SIGABRT"].includes(c as any)));
+ const tr=(r:any)=>(r.c==="SIGTRAP"||r.c==="SIGILL")&&/^panicked /m.test(r.e);const trap=tr(a)&&tr(b); // as trapped.shconst bad=!trap&&(sm!==""||[a.c,b.c].some(c=>["SIGSEGV","SIGBUS","SIGABRT"].includes(c as any)));
  return `${bad?"**BUG":"acc"} ${p.name}: O0=${sig(a.c)} O2=${sig(b.c)} ref=${ref.c} ${sm} out0=${JSON.stringify(a.o.slice(0,80))} out2=${JSON.stringify(b.o.slice(0,80))}`}
 let i=0;const out:string[]=[];await Promise.all(Array.from({length:4},async()=>{while(i<ps.length){const k=i++;out[k]=await one(ps[k])}}));console.log(out.join("\n"));
