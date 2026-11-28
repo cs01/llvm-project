@@ -3,6 +3,7 @@
 export ASAN_OPTIONS=symbolize=0:detect_leaks=0
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
 f=$1; b=${f%.c}; case $b in /*) ;; *) b=./$b;; esac
+. "$root/clang/utils/safe-c/trapped.sh"
 SC=${SC:-$root/build.noindex/bin/clang}
 SDK=$(xcrun --show-sdk-path 2>/dev/null)
 read -ra REF <<< "$(grep -v "^#" "$root/clang/utils/safe-c/ref-flags")"
@@ -15,5 +16,5 @@ if ! $SC -fsafe-c -isysroot $SDK -O1 "$f" -o $b.sc 2>$b.scerr; then
 perl -e 'alarm 10; exec @ARGV' $b.sc >$b.scout 2>&1; rs=$?
 perl -e 'alarm 10; exec @ARGV' $b.asan >$b.asout 2>&1; ra=$?
 asanerr=$(grep -m1 -E 'ERROR: AddressSanitizer|runtime error' $b.asout)
-if [ $rs -eq 133 ] || [ $rs -eq 132 ]; then cls=TRAP; elif [ -n "$asanerr" ]; then cls=HOLE; else cls=OK; fi
+if trapped $rs; then cls=TRAP; elif [ -n "$asanerr" ]; then cls=HOLE; else cls=OK; fi
 echo "$cls $(basename $f) sc=$rs asan=$ra :: $asanerr :: $(head -c 200 $b.scout | tr '\n' ' ')"

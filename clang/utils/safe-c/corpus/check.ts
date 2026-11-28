@@ -97,7 +97,7 @@ async function traps(name: string): Promise<boolean> {
     if ((await b.exited) !== 0) return true;
     const r = Bun.spawn(["perl", "-e", "alarm 20; exec @ARGV", exe], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     await r.exited;
-    // Not SIGABRT: macOS malloc aborts on a double free, so an abort would hide one.
+    // The same two signals as trapped.sh (not SIGABRT: macOS malloc aborts on a double free).
     if (!["SIGTRAP", "SIGILL"].includes(r.signalCode ?? "")) return false;
   }
   return true;
