@@ -170,6 +170,16 @@ struct Node {
   // Own: known to be null on this path, so it holds nothing. Dead: on another
   // path it was not freed, which a return reports.
   bool Null = false, Leaky = false;
+  // For the notes on a "used after" error only. Not part of sameAs: they must
+  // never change the fixpoint or a verdict. Like Why, they follow whichever
+  // path's story a join kept.
+  struct Story {
+    mlir::LocationAttr SetAt; // where the borrow was made
+    mlir::LocationAttr EndAt; // Dead: the operation that ended it
+    Value From;               // Dead: the root it borrowed from when it ended
+    std::string Note;         // Dead: what EndAt did, as a note there
+    std::string After;        // Dead by a change: "the call", to take it again after
+  } Tell;
   bool sameAs(const Node &O) const {
     return K == O.K && Parent == O.Parent && Field == O.Field &&
            Record == O.Record && Same == O.Same && Null == O.Null &&
@@ -243,6 +253,8 @@ struct Rejected {
   mlir::Location Loc;
   std::string Message;
   SmallVector<mlir::Location, 2> Around = {};
+  // Notes after the error; a null location means at the error.
+  SmallVector<std::pair<mlir::LocationAttr, std::string>, 3> Notes = {};
 };
 
 //===----------------------------------------------------------------------===//
@@ -369,6 +381,10 @@ public:
   void error(SourceLocation L, const Twine &Msg) {
     DiagnosticsEngine &D = Ctx.getDiagnostics();
     D.Report(L, D.getCustomDiagID(DiagnosticsEngine::Error, "%0")) << Msg.str();
+  }
+  void note(SourceLocation L, const Twine &Msg) {
+    DiagnosticsEngine &D = Ctx.getDiagnostics();
+    D.Report(L, D.getCustomDiagID(DiagnosticsEngine::Note, "%0")) << Msg.str();
   }
 
   /// A '_View' struct holds borrows, each as if it were a variable of its own:
@@ -933,20 +949,57 @@ private:
     Node *N = node(V);
     if (!N)
       fail(nameOf(V) + " may be unset here");
-    else if (N->K == Node::Dead)
+    else if (N->K == Node::Dead) {
+      bool First = !Failure;
       fail(ended(V, What.str(), N->Why.empty() ? StringRef("it ended") : StringRef(N->Why)));
-    else
+      if (First)
+        explain(V, N->Tell);
+    } else
       return N;
     return nullptr;
   }
-  void kill(Value V, const Twine &Why) {
+  /// Notes for a use of the dead V: where it came from, what ended it, and
+  /// what to write instead. A note whose place or names are not known is left
+  /// out.
+  void explain(Value V, const Node::Story &T) {
+    std::string Name = written(V);
+    Name = Name.empty() ? "this pointer" : "'" + Name + "'";
+    std::string From = T.From ? rootName(T.From) : "";
+    auto &Notes = Failure->Notes;
+    if (T.SetAt)
+      Notes.push_back({T.SetAt, From.empty() ? Name + " is set here"
+                                             : Name + " points into what '" + From +
+                                                   "' owns from here"});
+    if (T.EndAt && !T.Note.empty())
+      Notes.push_back({T.EndAt, T.After.empty() ? T.Note
+                                                : T.Note + ", which can move or free what " +
+                                                      Name + " points to"});
+    if (T.EndAt && !T.After.empty() && !From.empty())
+      Notes.push_back({mlir::LocationAttr(),
+                       "get " + Name + " again from '" + From + "' after " + T.After});
+  }
+  /// Note: what the operation that ends V does, as a note there. After: set
+  /// when it ends V by changing what V's root owns.
+  void kill(Value V, const Twine &Why, StringRef Note = "", StringRef After = "",
+            Value From = Value()) {
     Node *N = node(V);
     if (!N || N->K == Node::Static)
       return;
+    Node::Story T;
+    if (N->K == Node::Borrow) {
+      T.SetAt = N->Tell.SetAt;
+      T.From = From;
+    }
+    if (Cur)
+      T.EndAt = Cur->getLoc();
+    T.Note = Note.str();
+    T.After = After.str();
     *N = Node();
     N->Why = Why.str();
+    N->Tell = std::move(T);
   }
-  template <class Pred> void killIf(Pred P, const Twine &Why) {
+  template <class Pred>
+  void killIf(Pred P, const Twine &Why, StringRef Note = "", StringRef After = "") {
     SmallVector<Value, 8> Out;
     for (auto &KV : S->N)
       if (KV.second.K == Node::Borrow && P(KV.first))
@@ -961,8 +1014,12 @@ private:
             Out.push_back(KV.first);
             break;
           }
+    // (Roots before any is killed: a killed node has no parent.)
+    SmallVector<Value, 8> Roots;
     for (Value V : Out)
-      kill(V, Why);
+      Roots.push_back(rootOf(*S, V));
+    for (auto [V, Root] : llvm::zip(Out, Roots))
+      kill(V, Why, Note, After, Root);
   }
   /// X and V are in different fields of one struct, whose owners are separate
   /// trees: what V's owns may change without ending X.
@@ -1219,11 +1276,12 @@ private:
     }
     return std::nullopt;
   }
-  void killDescendants(Value Of, const Twine &Why) {
-    killIf([&](Value V) { return V != Of && isAncestor(*S, Of, V); }, Why);
+  void killDescendants(Value Of, const Twine &Why, StringRef Note = "") {
+    killIf([&](Value V) { return V != Of && isAncestor(*S, Of, V); }, Why, Note);
   }
   /// What V's object owns changes: every other borrow with its root ends.
-  void mutate(Value V, const Twine &Why) {
+  /// Act and After name the operation for the notes: "'f'" and "the call".
+  void mutate(Value V, const Twine &Why, StringRef Act, StringRef After) {
     Node *N = live(V, "change");
     if (!N)
       return;
@@ -1245,7 +1303,7 @@ private:
           return X != V && !llvm::is_contained(Anc, X) && rootOf(*S, X) == Root &&
                  !disjoint(X, V);
         },
-        Why);
+        Why, changeNote(V, Act), After);
   }
   /// V is about to mean something else: its borrows now hang off its parent.
   void reparent(Value V) {
@@ -1268,9 +1326,40 @@ private:
     if (N->K != Node::Own)
       return fail("this is not an owner");
     std::string W = Why.str() + here();
-    killDescendants(V, W);
+    std::string Name = written(V), Note;
+    if (!Name.empty()) {
+      // "passed to 'realloc' (which may free it)": "here" before the aside.
+      std::string WhyS = Why.str();
+      StringRef Act = WhyS, Aside;
+      if (size_t P = Act.find(" ("); P != StringRef::npos)
+        std::tie(Act, Aside) = std::make_pair(Act.take_front(P), Act.drop_front(P));
+      Note = "'" + Name + "' is " + Act.str() + " here" + Aside.str();
+    }
+    killDescendants(V, W, Note);
     S->N[V] = Node();
     S->N[V].Why = W;
+    if (Cur && !Note.empty()) {
+      S->N[V].Tell.EndAt = Cur->getLoc();
+      S->N[V].Tell.Note = Note;
+    }
+  }
+  /// written(), and a parameter by its name: a root is often the parameter
+  /// itself, which written() leaves unnamed. (Notes only; error texts keep
+  /// written().)
+  std::string rootName(Value V) {
+    std::string Out = written(V);
+    if (auto A = mlir::dyn_cast<mlir::BlockArgument>(V);
+        Out.empty() && A && A.getOwner() == &Fn.getBody().front() &&
+        A.getArgNumber() < FD->getNumParams())
+      Out = FD->getParamDecl(A.getArgNumber())->getName().str();
+    return Out;
+  }
+  std::string changeNote(Value V, StringRef Act) {
+    std::string Owner = written(V);
+    if (Owner.empty())
+      Owner = rootName(rootOf(*S, V));
+    return Act.str() + " may change what " +
+           (Owner.empty() ? std::string("its object") : "'" + Owner + "'") + " owns";
   }
   void setNode(Value V, Node N) {
     reparent(V);
@@ -1283,10 +1372,14 @@ private:
       const Node *P = node(Parent);
       if (!P || P->K == Node::Dead) {
         N.Why = P ? P->Why : "its source ended";
+        if (P)
+          N.Tell = P->Tell;
         return N;
       }
     }
     N.K = Node::Borrow;
+    if (Cur)
+      N.Tell.SetAt = Cur->getLoc();
     N.Parent = Parent;
     N.Capable = Capable;
     return N;
@@ -1752,6 +1845,7 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
     Node J;
     if (X.K == Node::Dead || Y->K == Node::Dead) {
       J.Why = X.K == Node::Dead ? X.Why : Y->Why;
+      J.Tell = X.K == Node::Dead ? X.Tell : Y->Tell;
       // Freed on one path and still held on the other.
       J.Leaky = (X.K == Node::Dead && X.Leaky) || (Y->K == Node::Dead && Y->Leaky) ||
                 (X.K == Node::Own && !X.Null) || (Y->K == Node::Own && !Y->Null);
@@ -1772,9 +1866,10 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
     } else if (X.K == Node::Borrow && Y->K == Node::Borrow) {
       SmallVector<Value, 8> AX = ancestors(Was, K), AY = ancestors(O, K);
       auto C = llvm::find_if(AX, [&](Value A) { return llvm::is_contained(AY, A); });
-      if (C != AX.end())
+      if (C != AX.end()) {
         J = borrow(*C, X.Capable && Y->Capable);
-      else
+        J.Tell.SetAt = X.Tell.SetAt;
+      } else
         J.Why = "it points to different things on different paths";
     } else {
       J.Why = "it was moved on one path";
@@ -1821,8 +1916,12 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
     }
     if (const Node *P = node(Old, N.Parent); P && P->K == Node::Dead) {
       std::string Why = P->Why;
+      Node::Story T = P->Tell;
+      if (N.Tell.SetAt)
+        T.SetAt = N.Tell.SetAt;
       N = Node();
       N.Why = Why;
+      N.Tell = std::move(T);
       Changed = true;
     }
   }
@@ -2232,7 +2331,7 @@ void FunctionCheck::load(cir::LoadOp Op) {
       break;
   }
   if (Take) {
-    mutate(*B, "'_Take'" + here());
+    mutate(*B, "'_Take'" + here(), "'_Take'", "'_Take'");
     if (Failed())
       return;
     setNode(Res, plain(Node::Own));
@@ -2465,7 +2564,7 @@ void FunctionCheck::store(cir::StoreOp Op) {
     return;
   if (!*B)
     return fail("an owner is stored in static data, which has no rule");
-  mutate(*B, "a store" + here());
+  mutate(*B, "a store" + here(), "this store", "the store");
 }
 
 void FunctionCheck::call(cir::CallOp Op) {
@@ -2893,7 +2992,10 @@ void FunctionCheck::call(cir::CallOp Op) {
       return;
   for (const Use &U : Uses)
     if (U.Changes) {
-      mutate(U.Base, "the call to '" + Name + "'" + here());
+      mutate(U.Base, "the call to '" + Name + "'" + here(),
+             // (Name is a phrase for a call through a pointer.)
+             PointerName.empty() ? ("'" + Name + "'").str() : std::string(Name),
+             "the call");
       if (Failed())
         return;
     }
@@ -3664,7 +3766,13 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
       for (mlir::Location A : Bad->Around)
         if (L.isInvalid())
           L = sourceOf(Ctx, A, Def);
-      R.error(L.isValid() ? L : Def->getLocation(), Bad->Message);
+      L = L.isValid() ? L : Def->getLocation();
+      R.error(L, Bad->Message);
+      for (const auto &[At, Text] : Bad->Notes) {
+        SourceLocation NL = At ? sourceOf(Ctx, At, Def) : L;
+        if (NL.isValid())
+          R.note(NL, Text);
+      }
     }
   }
   for (const FunctionDecl *FD : Functions)

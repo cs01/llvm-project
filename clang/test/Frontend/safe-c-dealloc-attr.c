@@ -39,7 +39,7 @@ int leak(void) {
 
 int twice(void) {
   struct conn *_Owned c = conn_open("a");
-  conn_close(0, c);
+  conn_close(0, c); // expected-note {{'c' is closed here}}
   conn_close(0, c); // expected-error {{'c' is closed after it was closed on line}}
   return 0;
 }

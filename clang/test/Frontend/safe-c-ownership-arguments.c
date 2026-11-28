@@ -32,9 +32,9 @@ int zero(void) {
   size_t n = 1;
   int *_Owned _Nullable m = malloc(n * sizeof(int));
   x.i.p = m, x.i.n = n;
-  int *_Nullable q = x.i.p;
-  free(_Take(x.i.p));
-  return q ? x.k : 0; // expected-error {{'q' is tested after '_Take'}}
+  int *_Nullable q = x.i.p; // expected-note {{'q' points into what 'x' owns from here}}
+  free(_Take(x.i.p)); // expected-note {{'_Take' may change what 'x' owns, which can move or free what 'q' points to}}
+  return q ? x.k : 0; // expected-error {{'q' is tested after '_Take'}} expected-note {{get 'q' again from 'x' after '_Take'}}
 }
 
 struct _View v { const char *__counted_by(n) p; size_t n; };
@@ -44,11 +44,11 @@ static int *_Nullable get(struct out *o, struct v key) {
 int kept(void) {
   struct out *_Owned _Nullable o = calloc(1, sizeof *o);
   if (!o) return 1;
-  int *_Nullable p = get(o, (struct v){"a", 1});
+  int *_Nullable p = get(o, (struct v){"a", 1}); // expected-note {{'p' points into what 'o' owns from here}}
   int r = p ? *p : 0;
-  free(_Take(o->i.p));
+  free(_Take(o->i.p)); // expected-note {{'_Take' may change what 'o' owns, which can move or free what 'p' points to}}
   free(o);
-  return p ? r : 0; // expected-error {{'p' is tested after}}
+  return p ? r : 0; // expected-error {{'p' is tested after}} expected-note {{get 'p' again from 'o' after '_Take'}}
 }
 
 // A struct result passed on beside a counted pointer.

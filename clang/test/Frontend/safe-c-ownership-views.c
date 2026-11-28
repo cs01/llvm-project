@@ -84,25 +84,25 @@ void points_to_other(struct it *i, const struct it *j) {
   i->cur = j->cur;
 } // expected-error {{'i' is left with a pointer that is not inside the one it came with}}
 int advanced_stale(struct list *l) {
-  struct it i = {l->head, 0};
+  struct it i = {l->head, 0}; // expected-note {{'i.cur' points into what 'l' owns from here}}
   advance(&i);
-  node_free(_Take(l->head));
-  return value(&i); // expected-error {{after '_Take' on line}}
+  node_free(_Take(l->head)); // expected-note {{'_Take' may change what 'l' owns, which can move or free what 'i.cur' points to}}
+  return value(&i); // expected-error {{after '_Take' on line}} expected-note {{get 'i.cur' again from 'l' after '_Take'}}
 }
 int field(struct list *l) {
-  struct it i = {l->head, 0};
-  node_free(_Take(l->head));
-  return i.cur ? i.cur->v : 0; // expected-error {{after '_Take' on line}}
+  struct it i = {l->head, 0}; // expected-note {{'i.cur' points into what 'l' owns from here}}
+  node_free(_Take(l->head)); // expected-note {{'_Take' may change what 'l' owns, which can move or free what 'i.cur' points to}}
+  return i.cur ? i.cur->v : 0; // expected-error {{after '_Take' on line}} expected-note {{get 'i.cur' again from 'l' after '_Take'}}
 }
 int result(struct list *l) {
-  struct it i = begin(l);
-  node_free(_Take(l->head));
-  return value(&i); // expected-error {{after '_Take' on line}}
+  struct it i = begin(l); // expected-note {{'i.cur' points into what 'l' owns from here}}
+  node_free(_Take(l->head)); // expected-note {{'_Take' may change what 'l' owns, which can move or free what 'i.cur' points to}}
+  return value(&i); // expected-error {{after '_Take' on line}} expected-note {{get 'i.cur' again from 'l' after '_Take'}}
 }
 int copied(struct list *l) {
-  struct it i = {l->head, 0}, j = i;
-  node_free(_Take(l->head));
-  return next(j).count; // expected-error {{after '_Take' on line}}
+  struct it i = {l->head, 0}, j = i; // expected-note {{'j.cur' points into what 'l' owns from here}}
+  node_free(_Take(l->head)); // expected-note {{'_Take' may change what 'l' owns, which can move or free what 'j.cur' points to}}
+  return next(j).count; // expected-error {{after '_Take' on line}} expected-note {{get 'j.cur' again from 'l' after '_Take'}}
 }
 int scope(void) {
   struct it i = {0};

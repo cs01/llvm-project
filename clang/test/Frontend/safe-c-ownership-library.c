@@ -65,14 +65,14 @@ int named_local(void) {
   return zero(&x); // expected-error {{this parameter is '_Static'}}
 }
 int wrapped_stale(char *_Owned _Nullable p, int c) {
-  char *_Nullable q = c ? p : 0;
-  my_free(p);
+  char *_Nullable q = c ? p : 0; // expected-note {{'q' points into what 'p' owns from here}}
+  my_free(p); // expected-note {{'p' is passed to 'my_free' here}}
   return q != 0; // expected-error {{after it was passed to 'my_free'}}
 }
 int call_changes(void (*f)(struct list *), struct list *l) {
-  struct node *_Nullable n = l->head;
-  f(l);
-  return n ? n->v : 0; // expected-error {{after the call to 'the function pointer' on line}}
+  struct node *_Nullable n = l->head; // expected-note {{'n' points into what 'l' owns from here}}
+  f(l); // expected-note {{the function pointer may change what 'l' owns, which can move or free what 'n' points to}}
+  return n ? n->v : 0; // expected-error {{after the call to 'the function pointer' on line}} expected-note {{get 'n' again from 'l' after the call}}
 }
 void reassigned(void (*f)(int)) {
   f = on_signal; // a function of the same type and marks
