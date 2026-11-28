@@ -1,2 +1,2 @@
-#include "file.h"
-int main(void){ struct text t = {0}; file_result r = file_read("/nonexistent", &t); int e = r.ok ? 0 : r.err; size_t n = r.ok ? r.value : 0; text_free(&t); return e + (int)n; }
+#include "text.h"
+int main(void){ str_long r = str_int(STR("12x")); long v = r.ok ? r.value : 0; int e = r.ok ? 0 : (int)r.err; return e + (int)v; }

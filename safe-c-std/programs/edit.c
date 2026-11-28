@@ -315,7 +315,7 @@ static void press(struct editor *e, int k, const char *__null_terminated path) {
     break;
   case CTRL_KEY('g'): find_next(e); break;
   case CTRL_KEY('s'):
-    if (file_write(path, doc).ok) {
+    if (file_write(path, doc) == 0) {
       e->history.saved = e->history.now;
       text_set(&e->message, STR("saved"));
     } else {

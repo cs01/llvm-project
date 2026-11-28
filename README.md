@@ -17,7 +17,7 @@ It does not make every C program safe, and it is not proven sound: see [Limits](
 int main(void) {
   struct text in = {0};
   struct json j = {0};
-  if (!file_read("people.json", &in).ok || !json_parse(&j, text_str(&in)).ok) {
+  if (file_read("people.json", &in) != 0 || !json_parse(&j, text_str(&in)).ok) {
     json_free(&j);
     text_free(&in);
     return 1;
