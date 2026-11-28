@@ -1,0 +1,9 @@
+{
+  // IntelliSense asks this compiler for its include paths and defines. The fork's clang has no default SDK,
+  // so -isysroot is passed here (path from `xcrun --show-sdk-path`).
+  "C_Cpp.default.compilerPath": "${workspaceFolder}/build.noindex/bin/clang",
+  "C_Cpp.default.compilerArgs": ["-fsafe-c", "-isysroot", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"],
+  "C_Cpp.default.includePath": ["${workspaceFolder}/safe-c-std", "${default}"],
+  "C_Cpp.default.cStandard": "gnu17",
+  "C_Cpp.default.intelliSenseMode": "macos-clang-arm64"
+}

@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/comm.c -o /tmp/comm
 /* comm [-123] file1 file2: ported from suckless sbase (MIT). */
 #include "../args.h"
 

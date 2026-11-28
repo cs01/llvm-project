@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/tests/file_args.c -o /tmp/file_args
 /* Files and options. */
 #include "../args.h"
 #include "../file.h"

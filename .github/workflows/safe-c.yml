@@ -79,7 +79,8 @@ jobs:
             -DLLVM_INCLUDE_TESTS=ON
 
       - name: Build
-        run: ninja -C build clang FileCheck count not split-file llvm-config
+        # LTO: on macOS the driver always passes -lto_library <clang>/../lib/libLTO.dylib, and ld warns when it is missing.
+        run: ninja -C build clang FileCheck count not split-file llvm-config $([ "$RUNNER_OS" = macOS ] && echo LTO)
 
       # Linux has no annotated libc yet (README, Limits): it is built and packaged, not tested.
       - name: Ownership checker is in this build
@@ -105,6 +106,7 @@ jobs:
           cp -L build/bin/clang $D/bin/clang
           ln -s clang $D/bin/clang-safe-c
           cp -R build/lib/clang $D/lib/
+          if [ -f build/lib/libLTO.dylib ]; then cp build/lib/libLTO.dylib $D/lib/; fi
           cp README.md $D/
           tar czf $D.tar.gz $D
 

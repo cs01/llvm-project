@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/edit.c -o /tmp/edit
 /* A small text editor: edit FILE
    Arrows, Home, End, Page Up, Page Down; ^S save, ^Q quit, ^Z undo, ^Y redo, ^F find, ^G find again.
    The file is one text. An edit replaces some bytes of it with others; undo does the opposite. */
@@ -9,6 +10,7 @@
 
 /* At 'at', 'removed' bytes became 'added' bytes; both are kept in history.bytes, one after the other. */
 struct change { size_t at, removed, added, bytes; };
+/* vec.h is included once per element type: this makes struct changes and changes_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME changes
 #define VEC_TYPE struct change
 #include "../vec.h"
@@ -27,7 +29,7 @@ struct editor {
 };
 
 enum key { KEY_END = -1, KEY_UP = 1000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_LAST, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_DELETE, KEY_OTHER };
-#define CTRL(c) ((c) & 0x1f)
+#define CTRL_KEY(c) ((c) & 0x1f)
 
 /* ---- the terminal (the system calls are the program's only unsafe code) ---- */
 
@@ -223,9 +225,9 @@ static int ask(struct editor *e) {
     int k = read_key();
     if (k == '\r' || k == '\n')
       return e->find.len > 0;
-    if (k == KEY_END || k == KEY_OTHER || k == CTRL('c'))
+    if (k == KEY_END || k == KEY_OTHER || k == CTRL_KEY('c'))
       return 0;
-    if ((k == 127 || k == CTRL('h')) && e->find.len > 0)
+    if ((k == 127 || k == CTRL_KEY('h')) && e->find.len > 0)
       e->find.len--;
     if (k >= 32 && k < 127) {
       char c = (char)k;
@@ -268,18 +270,18 @@ static void press(struct editor *e, int k, const char *__null_terminated path) {
       replace(e, e->cursor, 1, STR(""));
     break;
   case 127:
-  case CTRL('h'):
+  case CTRL_KEY('h'):
     if (e->cursor > 0)
       replace(e, e->cursor - 1, 1, STR(""));
     break;
-  case CTRL('z'): undo(e); break;
-  case CTRL('y'): redo(e); break;
-  case CTRL('f'):
+  case CTRL_KEY('z'): undo(e); break;
+  case CTRL_KEY('y'): redo(e); break;
+  case CTRL_KEY('f'):
     if (ask(e))
       find_next(e);
     break;
-  case CTRL('g'): find_next(e); break;
-  case CTRL('s'):
+  case CTRL_KEY('g'): find_next(e); break;
+  case CTRL_KEY('s'):
     if (file_write(path, doc).ok) {
       e->history.saved = e->history.now;
       text_set(&e->message, STR("saved"));
@@ -287,7 +289,7 @@ static void press(struct editor *e, int k, const char *__null_terminated path) {
       text_set(&e->message, STR("could not save"));
     }
     break;
-  case CTRL('q'):
+  case CTRL_KEY('q'):
     if (e->history.saved == e->history.now || was_quitting) {
       e->done = 1;
     } else {

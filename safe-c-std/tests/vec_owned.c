@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/tests/vec_owned.c -o /tmp/vec_owned
 /* A vector of owners: strings from strdup, and structs that own a string. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -5,6 +6,7 @@
 /* (exit, not return: a failed check ends the test, with whatever it holds) */
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
+/* vec.h is included once per element type: this makes struct names and names_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME names
 #define VEC_TYPE char *_Owned _Nullable __null_terminated
 #define VEC_BORROW char *_Nullable __null_terminated
@@ -17,6 +19,7 @@ static void person_free(struct person *_Owned _Nullable p) {
   free(_Take(p->name));
   free(p);
 }
+/* vec.h is included once per element type: this makes struct people and people_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME people
 #define VEC_TYPE struct person *_Owned _Nullable
 #define VEC_BORROW struct person *_Nullable
