@@ -15955,6 +15955,11 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
   if (VarDecl *Var = dyn_cast<VarDecl>(RealDecl)) {
     QualType Type = Var->getType();
 
+    // Safe C: a jump over this declaration skips the zero fill a local gets
+    // there, so the jump checker looks at it (JumpDiagnostics.cpp).
+    if (getLangOpts().SafeC && Var->hasLocalStorage())
+      setFunctionHasBranchProtectedScope();
+
     /* TO_UPSTREAM(BoundsSafety) ON*/
     if (getLangOpts().BoundsSafety)
       CheckValueTerminatedUninitialized(Var);
