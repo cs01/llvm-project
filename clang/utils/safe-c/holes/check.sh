@@ -7,6 +7,12 @@
 H=$(cd "$(dirname "$0")" && pwd); R=$(cd "$H/../../../.." && pwd)
 export CC_SAFEC=${SC:-${SAFEC:-$R/build.noindex/bin/clang}}
 T=$(mktemp -d); cd "$T" || exit 1
+# The judges only see a memory error ASan reports; check the reference flags still report one.
+read -ra REF <<< "$(grep -v '^#' "$H/../ref-flags")"
+for o in -O0 -O1; do
+  /usr/bin/clang "${REF[@]}" $o "$H/ref-selftest.c" -o ref 2>/dev/null && ./ref 2>&1 | grep -q "ERROR: AddressSanitizer: [a-z-]*-buffer-overflow" ||
+    { echo "ref-flags at $o: no ASan report on ref-selftest.c"; exit 1; }
+done
 for x in a b c; do
   awk -v pre="$H/pre.h" '/^\/\/\/\//{f=$2".c"; while((getline l < pre)>0) print l > f; close(pre); next}{print > f}' "$H/$x.txt"
 done
