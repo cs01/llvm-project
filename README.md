@@ -14,14 +14,6 @@ A small text editor ([Safe C](safe-c-std/programs/edit.c)), written three times.
 the old line's indent, by reading the document through a view taken before the insert. The insert can move the text, so the view
 points at freed memory.
 
-![C: compiles with no warning and corrupts memory](safe-c-docs/img/c.png)
-
-![Rust: rejected with E0502](safe-c-docs/img/rust.png)
-
-![Safe C: the same C code is rejected](safe-c-docs/img/safe-c.png)
-
-<details><summary>The same, as text</summary>
-
 **C** compiles it, with no warning. It runs, and edits the wrong bytes. Only AddressSanitizer notices:
 
 ```c
@@ -70,8 +62,6 @@ edit.c:335:5: note: 'replace' may change what 'e' owns, which can move or free w
   335 |     replace(e, e->cursor, 0, STR("\n"));
 edit.c:336:18: note: get 'doc.p' again from 'e' after the call
 ```
-
-</details>
 
 The Safe C editor is 361 lines, the C one 465, the Rust one 454. No lifetimes are written: `replace` takes `struct editor *e`,
 and that is enough to know it may change what `e` owns.
