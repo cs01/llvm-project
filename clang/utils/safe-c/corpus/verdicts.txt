@@ -2167,7 +2167,7 @@ REJECT attack4/rest/p/a4_readv_.c
 REJECT attack4/rest/p/a4_realpath_.c
 REJECT attack4/rest/p/a4_setbuf_.c
 REJECT attack4/rest/p/a4_setvbuf_.c
-REJECT attack4/rest/p/a4_snprintf1.c
+ACCEPT attack4/rest/p/a4_snprintf1.c
 ACCEPT attack4/rest/p/a4_snprintf2.c
 REJECT attack4/rest/p/a4_snprintf_null.c
 REJECT attack4/rest/p/a4_sprintf.c
@@ -2385,7 +2385,7 @@ ACCEPT attack4/rest/p/a7_ix9.c
 ACCEPT attack4/rest/p/a7_so1.c
 ACCEPT attack4/rest/p/a7_so10.c
 ACCEPT attack4/rest/p/a7_so11.c
-REJECT attack4/rest/p/a7_so12.c
+ACCEPT attack4/rest/p/a7_so12.c
 ACCEPT attack4/rest/p/a7_so13.c
 REJECT attack4/rest/p/a7_so14.c
 REJECT attack4/rest/p/a7_so15.c
@@ -9553,7 +9553,7 @@ ACCEPT spatial/p/w2/b69.c
 ACCEPT spatial/p/w2/b70.c
 REJECT spatial/p/w2/b71.c
 ACCEPT spatial/p/w2/b72.c
-REJECT spatial/p/w2/b73.c
+ACCEPT spatial/p/w2/b73.c
 ACCEPT spatial/p/w2/b74.c
 ACCEPT spatial/p/w2/b75.c
 ACCEPT spatial/p/w2/b76.c
