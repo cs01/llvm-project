@@ -3104,13 +3104,22 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
   llvm::StringMap<const RecordDecl *> Records;
   SmallVector<const RecordDecl *, 32> Defs;
   SmallVector<const FunctionDecl *, 32> Functions;
+  // Structs declared but defined nowhere in this file. One from a library
+  // (glibc's 'struct _IO_FILE', which is FILE) holds the library's pointers;
+  // one of the program's own may hold owners, defined in another file.
+  SmallVector<const RecordDecl *, 8> Opaque;
   struct Collect : RecursiveASTVisitor<Collect> {
-    SmallVectorImpl<const RecordDecl *> &Defs;
-    explicit Collect(SmallVectorImpl<const RecordDecl *> &D) : Defs(D) {}
+    SmallVectorImpl<const RecordDecl *> &Defs, &Opaque;
+    Collect(SmallVectorImpl<const RecordDecl *> &D,
+            SmallVectorImpl<const RecordDecl *> &O)
+        : Defs(D), Opaque(O) {}
     llvm::SmallPtrSet<const RecordDecl *, 32> Seen;
     void add(const RecordDecl *RD) {
       if (RD->isThisDeclarationADefinition() && Seen.insert(RD).second)
         Defs.push_back(RD);
+      else if (const auto *C = cast<RecordDecl>(RD->getCanonicalDecl());
+               !RD->getDefinition() && Seen.insert(C).second)
+        Opaque.push_back(C);
     }
     bool VisitRecordDecl(RecordDecl *RD) {
       add(RD);
@@ -3124,7 +3133,7 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
           add(RD);
       return true;
     }
-  } C(Defs);
+  } C(Defs, Opaque);
   C.TraverseDecl(Ctx.getTranslationUnitDecl());
 
   for (DeclGroupRef G : Groups)
@@ -3166,6 +3175,12 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
   for (const RecordDecl *RD : Defs)
     if (StringRef N = Gen.getRecordTypeName(RD); !N.empty())
       Records[N] = RD;
+  // A library's undefined struct is known as the library's (no owners of the
+  // program's in it); the program's own stays unknown, which counts as owners.
+  for (const RecordDecl *RD : Opaque)
+    if (!R.mine(RD))
+      if (StringRef N = Gen.getRecordTypeName(RD); !N.empty())
+        Records.try_emplace(N, RD);
   mlir::PassManager PM(&Gen.getMLIRContext());
   // A jump past a declaration leaves uses its slot does not dominate, which the
   // verifier rejects. Here such a variable is one that may be unset.

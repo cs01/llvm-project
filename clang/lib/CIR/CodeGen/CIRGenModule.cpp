@@ -73,8 +73,13 @@ static CIRGenCXXABI *createCXXABI(CIRGenModule &cgm) {
   case TargetCXXABI::Fuchsia:
   case TargetCXXABI::iOS:
   case TargetCXXABI::WatchOS:
-  case TargetCXXABI::GenericMIPS:
   case TargetCXXABI::WebAssembly:
+    // C has no C++ ABI to differ in (Safe C checks C compiled for the browser);
+    // the WebAssembly C++ ABI changes are not done.
+    if (!cgm.getLangOpts().CPlusPlus)
+      return CreateCIRGenItaniumCXXABI(cgm);
+    [[fallthrough]];
+  case TargetCXXABI::GenericMIPS:
   case TargetCXXABI::XL:
     cgm.errorNYI("createCXXABI: C++ ABI kind");
     return nullptr;
