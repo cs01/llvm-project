@@ -30,15 +30,44 @@
   button { cursor: pointer; }
   button:hover, select:hover { border-color: var(--dim); }
   #status { color: var(--dim); font-size: 13px; font-family: var(--mono); }
-  .editor { display: flex; background: var(--panel); border: 1px solid var(--border);
-    border-radius: 6px; height: 460px; overflow: hidden; }
+  .editor { border: 1px solid var(--border); border-radius: 6px; height: 460px; overflow: hidden;
+    --ce-font: 13.5px/20px var(--mono); --ce-pad: 10px; display: flex; background: var(--panel); }
   @media (max-width: 860px) { .editor { height: 340px; } }
-  #gutter, #code { font: 13.5px/1.5 var(--mono); padding: 10px 0; margin: 0; }
-  #gutter { color: #6e7681; text-align: right; padding-left: 10px; padding-right: 10px;
-    user-select: none; overflow: hidden; border-right: 1px solid var(--border); min-width: 3.2em; }
-  #code { flex: 1; background: transparent; color: var(--text); border: 0; outline: none;
-    resize: none; padding-left: 10px; padding-right: 10px; white-space: pre; overflow: auto;
-    tab-size: 2; caret-color: var(--text); }
+  .ce-gutter { flex: 0 0 auto; min-width: 3.2em; overflow: hidden; border-right: 1px solid var(--border);
+    user-select: none; }
+  .ce-gutter-inner { padding: var(--ce-pad) 10px var(--ce-pad) 10px; font: var(--ce-font); color: #6e7681;
+    text-align: right; }
+  .ce-gutter-inner .ce-line-error { color: var(--error); }
+  .ce-gutter-inner .ce-line-warning { color: var(--warn); }
+  .ce-gutter-inner .ce-line-note { color: var(--note); }
+  .ce-main { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  .ce-layer, .ce-input { position: absolute; top: 0; left: 0; margin: 0; padding: var(--ce-pad); border: 0;
+    font: var(--ce-font); tab-size: 2; white-space: pre; overflow-wrap: normal; letter-spacing: normal; }
+  .ce-layer { min-width: 100%; min-height: 100%; pointer-events: none; color: var(--text); }
+  .ce-markers { color: transparent; }
+  .ce-squiggle { text-decoration: underline wavy; text-decoration-skip-ink: none; text-underline-offset: 3px; }
+  .ce-squiggle.ce-error { text-decoration-color: var(--error); }
+  .ce-squiggle.ce-warning { text-decoration-color: var(--warn); }
+  .ce-squiggle.ce-note { text-decoration-color: var(--note); }
+  .ce-input { width: 100%; height: 100%; resize: none; outline: none; overflow: auto; background: transparent;
+    color: transparent; caret-color: var(--text); }
+  .ce-input::selection { background: rgba(88, 166, 255, 0.35); color: transparent; }
+  .ce-tooltip { display: none; position: absolute; z-index: 10; max-width: min(520px, 90%); padding: 8px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4); font: 12px/1.5 var(--mono); white-space: pre-wrap;
+    pointer-events: none; }
+  .ce-tooltip.visible { display: block; }
+  .ce-tooltip-error { color: var(--error); }
+  .ce-tooltip-warning { color: var(--warn); }
+  .ce-tooltip-note { color: var(--note); }
+  .tok-keyword { color: #ff7b72; }
+  .tok-type { color: #79c0ff; }
+  .tok-call { color: #d2a8ff; }
+  .tok-string { color: #a5d6ff; }
+  .tok-number { color: #79c0ff; }
+  .tok-comment { color: #8b949e; }
+  .tok-preproc { color: #c9706a; }
+  .tok-mark { color: #ffa657; }
   .outputs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
     min-width: 0; display: flex; flex-direction: column; }
@@ -81,10 +110,7 @@
       <button id="share">Share</button>
       <span id="status">loading compiler</span>
     </div>
-    <div class="editor">
-      <pre id="gutter" aria-hidden="true">1</pre>
-      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="C source"></textarea>
-    </div>
+    <div class="editor" id="editor"></div>
   </section>
   <section class="outputs">
     <div class="panel safe">
@@ -97,6 +123,7 @@
     </div>
   </section>
 </main>
+<script src="editor.js"></script>
 <script src="playground.js"></script>
 </body>
 </html>
