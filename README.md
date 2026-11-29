@@ -8,6 +8,8 @@ is C99, and the ABI does not change.
 
 It does not make every C program safe, and it is not proven sound: see [Limits](#limits).
 
+**Try it:** [in the browser](https://cs01.github.io/llvm-project/safe-c/), or `brew install cs01/safe-c/safe-c` and then `safecc file.c` ([more](#get-started)).
+
 ## What it looks like
 
 ```c
