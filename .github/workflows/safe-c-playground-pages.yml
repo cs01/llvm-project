@@ -9,11 +9,8 @@ on:
     paths:
       - 'playground/safe-c/**'
       - '.github/workflows/safe-c-playground-pages.yml'
-  # GitHub only fires workflow_run from a workflow file on the default branch, so this trigger
-  # is inert while this file lives only on safe-c-playground.
-  workflow_run:
-    workflows: ["Safe C playground"]
-    types: [completed]
+  # After each wasm build: safe-c-playground.yml calls this.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -27,7 +24,6 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v4
         with:
