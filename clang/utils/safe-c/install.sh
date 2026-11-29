@@ -1,11 +1,11 @@
 #!/bin/sh
 # Install the prebuilt Safe C compiler:
-#   curl -fsSL https://raw.githubusercontent.com/cs01/llvm-project/safe-c/clang/utils/safe-c/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/safe-c-project/safe-c/main/clang/utils/safe-c/install.sh | sh
 # Unpacks the newest safe-c-v* release into ~/.safe-c and links safecc into
 # ~/.local/bin. SAFEC_VERSION=safe-c-vX.Y.Z picks a release; SAFEC_HOME and
 # SAFEC_BIN change where it goes.
 set -eu
-repo=cs01/llvm-project
+repo=safe-c-project/safe-c
 home=${SAFEC_HOME:-$HOME/.safe-c}
 bindir=${SAFEC_BIN:-$HOME/.local/bin}
 
@@ -16,9 +16,11 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 # The fork's releases include other projects' tags; take the newest safe-c one
-# (the API lists newest first).
+# that has this platform's package (the API lists newest first; a new tag has
+# none for the hour CI takes to build them).
 version=${SAFEC_VERSION:-$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=100" |
-  grep -o '"tag_name": *"safe-c-v[^"]*"' | head -1 | sed 's/.*"\(safe-c-v[^"]*\)"/\1/')}
+  grep -o "/releases/download/safe-c-v[^/\"]*/safe-c-$plat\\.tar\\.gz" | head -1 |
+  sed 's|/releases/download/\([^/]*\)/.*|\1|')}
 [ -n "$version" ] || { echo "safe-c: found no safe-c release on github.com/$repo" >&2; exit 1; }
 
 # The install below replaces $home whole, so only ever an earlier install

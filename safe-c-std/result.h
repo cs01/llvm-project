@@ -1,4 +1,5 @@
-/* A result that is a value or an error, like Rust's Result. Reading the value
+/* Optional: nothing else in safe-c-std needs it, and safety does not depend on it.
+   A result that is a value or an error, like Rust's Result. Reading the value
    before checking ok is a compile error, and so is a switch on ok that leaves
    a case out.
      typedef RESULT(num, long, enum num_error) num;
@@ -15,10 +16,12 @@
 #include "safec.h"
 #include <stdbool.h>
 
+#ifndef SAFEC_MUST_USE
 #if defined(__clang__)
 #define SAFEC_MUST_USE __attribute__((warn_unused_result))
 #else
 #define SAFEC_MUST_USE
+#endif
 #endif
 #define RESULT(name, T, E)                                                     \
   struct SAFEC_MUST_USE name {                                                                \

@@ -4,9 +4,9 @@
      text  text this struct owns: it grows, and text_free frees it */
 #ifndef SAFEC_TEXT_H
 #define SAFEC_TEXT_H
-#include "result.h"
 #include "safec.h"
 #include <limits.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,28 +74,37 @@ static inline struct str str_trim(struct str s) {
   return str_part(s, b, e - b);
 }
 
-/* All of s as a number. */
-enum str_number_error { STR_EMPTY, STR_NOT_A_NUMBER, STR_TOO_BIG };
-typedef RESULT(str_long, long, enum str_number_error) str_long;
-static inline str_long str_int(struct str s) {
+/* A dropped error code is an error (with -fsafe-c; a warning in plain clang). */
+#ifndef SAFEC_MUST_USE
+#if defined(__clang__)
+#define SAFEC_MUST_USE __attribute__((warn_unused_result))
+#else
+#define SAFEC_MUST_USE
+#endif
+#endif
+
+/* All of s as a number, into *out. STR_OK (0), or what is wrong; *out is set only on STR_OK. */
+enum str_number_error { STR_OK, STR_EMPTY, STR_NOT_A_NUMBER, STR_TOO_BIG };
+SAFEC_MUST_USE static inline enum str_number_error str_int(struct str s, long *out) {
   size_t i = s.len > 0 && s.p[0] == '-';
   int minus = i == 1;
   long v = 0;
   if (s.len == 0)
-    return ERR(str_long, STR_EMPTY);
+    return STR_EMPTY;
   if (i == s.len)
-    return ERR(str_long, STR_NOT_A_NUMBER);
+    return STR_NOT_A_NUMBER;
   for (; i < s.len; i++) {
     int d = s.p[i] - '0';
     if (d < 0 || d > 9)
-      return ERR(str_long, STR_NOT_A_NUMBER);
+      return STR_NOT_A_NUMBER;
     if (v < (LONG_MIN + d) / 10)
-      return ERR(str_long, STR_TOO_BIG);
+      return STR_TOO_BIG;
     v = v * 10 - d; /* counts down: there is one more negative number */
   }
   if (!minus && v == LONG_MIN)
-    return ERR(str_long, STR_TOO_BIG);
-  return OK(str_long, minus ? v : -v);
+    return STR_TOO_BIG;
+  *out = minus ? v : -v;
+  return STR_OK;
 }
 
 /* A growable byte buffer, like Rust's Vec<u8>. The compiler checks that p owns

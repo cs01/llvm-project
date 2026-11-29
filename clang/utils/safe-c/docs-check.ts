@@ -52,8 +52,28 @@ for (let i = 1; i < blocks.length; i++) {
   report(`examples.md: ${title}`, ok, `wanted "${want}", got ${JSON.stringify(errors.map(bare))}`);
 }
 
-// README: the program builds and runs, and each error it shows is what the compiler says.
-const rd = readFileSync(join(root, "README.md"), "utf8");
+// README: its editor bug, planted in safe-c-std/programs/edit.c, gives the error and notes the README shows.
+{
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const blocks = [...readme.matchAll(/```(\w*)\n([\s\S]*?)```/g)];
+  const enter = "case '\\n':";
+  const bug = blocks.find((m) => m[1] === "c" && m[2].includes(enter))?.[2] ?? "";
+  const shown = blocks.find((m) => m[2].startsWith("$ safecc edit.c"))?.[2] ?? "";
+  const planted = bug.slice(bug.indexOf(enter)).trimEnd().split("\n").map((l) => "  " + l).join("\n") + "\n    break;";
+  const src = readFileSync(join(root, "safe-c-std/programs/edit.c"), "utf8");
+  const line = `  case '\\n': replace(e, e->cursor, 0, STR("\\n")); break;`;
+  const once = src.split(line).length === 2;
+  const f = join(dir, "edit.c");
+  writeFileSync(f, src.replace(line, planted));
+  const r = Bun.spawnSync([cc, "-fsafe-c", "-isysroot", sdk, "-I", join(root, "safe-c-std/programs"), "-fsyntax-only", "edit.c"], { cwd: dir });
+  const diag = (t: string) => [...t.matchAll(/^\S*edit\.c:\d+:\d+: (?:error|note): .*$/gm)].map((m) => m[0].replace(/^\S*edit\.c/, "edit.c"));
+  const got = diag(r.stderr.toString()), want = diag(shown);
+  report("README: the editor bug", once && want.length > 0 && JSON.stringify(got) === JSON.stringify(want),
+    once ? JSON.stringify(got) : "edit.c has no single Enter line to plant the bug at");
+}
+
+// Overview: the program builds and runs, and each error it shows is what the compiler says.
+const rd = readFileSync(join(root, "safe-c-docs/overview.md"), "utf8");
 const rb = [...rd.matchAll(/```c\n([\s\S]*?)```/g)].map((m) => m[1]);
 const prog = rb.find((b) => b.includes("int main"))!;
 {
@@ -62,7 +82,7 @@ const prog = rb.find((b) => b.includes("int main"))!;
   writeFileSync(join(dir, "people.json"), '[{"name":"Ada"},{"name":"Linus"}]');
   const b = Bun.spawnSync([cc, "-fsafe-c", "-isysroot", sdk, "-I", join(root, "safe-c-std"), f, "-o", join(dir, "readme")]);
   const run = b.exitCode === 0 ? Bun.spawnSync([join(dir, "readme")], { cwd: dir }) : null;
-  report("README: the program", !!run && run.stdout.toString() === "Ada\nLinus\n", b.stderr.toString().slice(0, 200) || run?.stdout.toString() || "");
+  report("overview: the program", !!run && run.stdout.toString() === "Ada\nLinus\n", b.stderr.toString().slice(0, 200) || run?.stdout.toString() || "");
 }
 const errs = rb.find((b) => b.includes("// error:"))!;
 for (const part of errs.split(/\n\s*\n/)) {
@@ -70,7 +90,7 @@ for (const part of errs.split(/\n\s*\n/)) {
   const want = norm(part.split("\n").filter((l) => l.startsWith("//")).map((l) => l.slice(2)).join(" ")).replace(/^error: /, "");
   const fn = code.includes("person") ? `double f(struct json *j, size_t person) {\n${code}\n}\n` : `int f(struct json *j, struct str text) {\n${code}\n}\n`;
   const got = compile("readme_err.c", `#include "json.h"\n${fn}`);
-  report(`README: "${want.slice(0, 40)}..."`, got.some((e) => bare(e) === bare(want)), JSON.stringify(got.map(bare)));
+  report(`overview: "${want.slice(0, 40)}..."`, got.some((e) => bare(e) === bare(want)), JSON.stringify(got.map(bare)));
 }
 // try/: each "// error:" comment is the compiler's error for the line above it, in order, line numbers
 // included; overflow.c compiles and stops at the bad read.

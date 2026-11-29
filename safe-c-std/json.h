@@ -291,23 +291,21 @@ static inline int json_value_(struct json *j, struct str s, size_t *at, struct j
   return json_values_set(&j->values, i, v);
 }
 
-/* Not JSON (or no memory): the byte where it stopped. */
-struct json_error { size_t at; };
-typedef RESULT(json_result, size_t, struct json_error) json_result;
-
-/* The value is how many values there are; on an error j is empty. */
-static inline json_result json_parse(struct json *j, struct str s) {
+/* True if s is JSON. If not (or no memory), j is empty and *stop, when not null, is the byte where
+   parsing stopped. */
+SAFEC_MUST_USE static inline bool json_parse(struct json *j, struct str s, size_t *_Nullable stop) {
   struct json_span none = {0, 0};
   size_t at = 0, root = 0;
   json_free(j);
   if (json_value_(j, s, &at, none, 0, &root)) {
     json_space_(s, &at);
     if (at == s.len)
-      return OK(json_result, j->values.len);
+      return true;
   }
   json_free(j);
-  struct json_error e = {at};
-  return ERR(json_result, e);
+  if (stop)
+    *stop = at;
+  return false;
 }
 
 #if defined(__clang__)

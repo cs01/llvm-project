@@ -32,14 +32,14 @@ static inline int args_value(int argc, char *__null_terminated _Static const *__
 }
 
 /* The number after 'name'; STR_EMPTY if 'name' or its value is missing. */
-static inline str_long args_int(int argc, char *__null_terminated _Static const *__counted_by(argc) argv,
-                                const char *__null_terminated name) {
+SAFEC_MUST_USE static inline enum str_number_error args_int(int argc, char *__null_terminated _Static const *__counted_by(argc) argv,
+                                const char *__null_terminated name, long *out) {
   int i = args_value(argc, argv, name);
   if (i == 0)
-    return ERR(str_long, STR_EMPTY);
+    return STR_EMPTY;
   size_t n = strlen(argv[i]);
   struct str s = {__null_terminated_to_indexable(argv[i]), n};
-  return str_int(s);
+  return str_int(s, out);
 }
 
 #if defined(__clang__)

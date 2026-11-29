@@ -5,10 +5,10 @@ name: Safe C
 
 on:
   push:
-    branches: [safe-c]
+    branches: [main, safe-c]
     tags: ['safe-c-v*']
   pull_request:
-    branches: [safe-c]
+    branches: [main, safe-c]
   workflow_dispatch:
 
 # Only the newest push is worth a multi-hour build.
@@ -121,10 +121,16 @@ jobs:
           D=safe-c-${{ matrix.name }}
           $D/bin/safecc -fsyntax-only clang/utils/safe-c/smoke/move.c 2>&1 | grep -q "is used after it was passed" ||
             { echo 'safecc did not reject a use after move'; exit 1; }
-          if [ "$RUNNER_OS" = macOS ]; then
-            $D/bin/safecc clang/utils/safe-c/smoke/hello.c -o hello && [ "$(./hello)" = "hello, safe c" ] ||
-              { echo 'safecc did not build hello.c'; exit 1; }
-          fi
+          # Linux too: glibc's headers differ from Apple's, and a printf("...", f())
+          # that built on macOS was once an error there.
+          $D/bin/safecc clang/utils/safe-c/smoke/hello.c -o hello && [ "$(./hello)" = "hello, safe c" ] ||
+            { echo 'safecc did not build hello.c'; exit 1; }
+          for f in use_after_free leak double_free; do
+            ! $D/bin/safecc -fsyntax-only $D/try/$f.c 2>/dev/null || { echo "safecc accepted try/$f.c"; exit 1; }
+          done
+          $D/bin/safecc $D/try/overflow.c -o overflow || { echo 'safecc did not build try/overflow.c'; exit 1; }
+          set +e; ./overflow 2>/dev/null; rc=$?; set -e
+          [ $rc = 133 ] || [ $rc = 132 ] || { echo "try/overflow.c exited $rc, not a bounds trap"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

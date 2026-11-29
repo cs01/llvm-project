@@ -1732,6 +1732,10 @@ public:
       }
       if (!T)
         continue;
+      // A string literal is const under Safe C: no other argument can change it.
+      // (glibc's printf takes a plain 'const char *', so its format arrives here.)
+      if (isa<StringLiteral>(T->getPointer()->IgnoreParenImpCasts()))
+        continue;
       // strtol's end is in the buffer; as a string it would outlive the check.
       if (F && F->isExternC() && F->getIdentifier() &&
           (F->getName().starts_with("strto") || F->getName().starts_with("wcsto")) &&

@@ -195,9 +195,9 @@ compiles as C99 with other compilers.
 ```c
 long total = 0;
 for (struct str rest = csv; rest.len; rest = str_after(rest, ',')) {
-  str_long n = str_int(str_trim(str_before(rest, ',')));
-  if (n.ok)
-    total += n.value;
+  long n;
+  if (str_int(str_trim(str_before(rest, ',')), &n) == STR_OK)
+    total += n;
 }
 ```
 

@@ -104,11 +104,7 @@ static int output(struct spans *lines, const struct text *all, struct options o)
 }
 
 static int column(int argc, char *__null_terminated _Static const *__counted_by(argc) argv, long *out) {
-  str_long n = args_int(argc, argv, "-k");
-  if (!n.ok)
-    return 0;
-  *out = n.value;
-  return 1;
+  return args_int(argc, argv, "-k", out) == STR_OK;
 }
 
 int main(int argc, char *__null_terminated *__counted_by(argc) argv) {

@@ -12,7 +12,7 @@ const root = join(import.meta.dir, "../../..");
 const readmePath = join(root, "README.md");
 // Which file holds each generated part.
 const partFiles: Record<string, string> = {
-  summary: readmePath,
+  summary: join(root, "safe-c-docs/overview.md"),
   annotations: join(root, "safe-c-docs/annotations.md"),
   juliet: join(root, "safe-c-docs/results.md"),
   rules: join(root, "safe-c-docs/rules.md"),

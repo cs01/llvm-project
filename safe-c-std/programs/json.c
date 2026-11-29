@@ -49,12 +49,12 @@ int main(void) {
       text_free(&in);
       return 1;
     }
-  json_result r = json_parse(&j, text_str(&in));
-  int ok = r.ok;
-  if (r.ok)
+  size_t stop = 0;
+  bool ok = json_parse(&j, text_str(&in), &stop);
+  if (ok)
     print(&j, 0), putchar('\n');
   else
-    fprintf(stderr, "not JSON, at byte %zu\n", r.err.at);
+    fprintf(stderr, "not JSON, at byte %zu\n", stop);
   json_free(&j);
   text_free(&in);
   return !ok;

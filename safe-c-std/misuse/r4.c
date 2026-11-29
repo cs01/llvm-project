@@ -1,2 +1,4 @@
-#include "json.h"
-int main(void){ struct json j = {0}; json_result r = json_parse(&j, STR("[1,")); size_t n = r.value; json_free(&j); return (int)n; }
+#include "result.h"
+typedef RESULT(num, long, int) num;
+static num get(int x) { if (x) return OK(num, x); return ERR(num, 1); }
+int main(int argc, char **argv) { num r = get(argc - 1); if (r.ok) return r.err; return 0; }

@@ -53,11 +53,7 @@ static int uniq(FILE *f, struct options o) {
 
 /* The number after argv[i]. */
 static int number(int argc, char *__null_terminated _Static const *__counted_by(argc) argv, int i, long *out) {
-  str_long n = args_int(argc, argv, argv[i]);
-  if (!n.ok)
-    return 0;
-  *out = n.value;
-  return 1;
+  return args_int(argc, argv, argv[i], out) == STR_OK;
 }
 
 int main(int argc, char *__null_terminated *__counted_by(argc) argv) {
