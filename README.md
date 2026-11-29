@@ -1,10 +1,6 @@
 # Safe C
 
-C has been around since 1972. It is simple, ubiquitous, and loved by millions. It still runs the world: operating systems, databases, browsers, embedded devices. No matter how you feel about it, it's not going away any time soon, even with AI writing all the code. It is the de facto protocol languages use to talk to each other through Foreign Function Interfaces (FFI), and the language most of the software under everything else is written in.
-
-Despite all that, it is not a memory safe language.
-
-So whether you love it or hate it, you must accept it. And if we must accept it, we should make it as good as we can. Let's make it memory safe. Like *really* memory safe. Without changing its DNA. This project aims to keep the spirit of C and add memory safety on par with Rust.
+**C with memory safety guarantees as strong as Rust.**
 
 Safe C is a fork of Clang with one flag, `-fsafe-c`. Code it cannot prove safe does not compile, or stops at run time instead of
 corrupting memory. Its type annotations (`_Owned`, `_Nullable`, `__counted_by`) are macros from one header, so the same file is
@@ -17,6 +13,14 @@ still C for any other compiler. A research preview.
 A small text editor ([Safe C](safe-c-std/programs/edit.c)), written three times. The same mistake goes into each: on Enter, keep
 the old line's indent, by reading the document through a view taken before the insert. The insert can move the text, so the view
 points at freed memory.
+
+![C: compiles with no warning and corrupts memory](safe-c-docs/img/c.png)
+
+![Rust: rejected with E0502](safe-c-docs/img/rust.png)
+
+![Safe C: the same C code is rejected](safe-c-docs/img/safe-c.png)
+
+<details><summary>The same, as text</summary>
 
 **C** compiles it, with no warning. It runs, and edits the wrong bytes. Only AddressSanitizer notices:
 
@@ -66,6 +70,8 @@ edit.c:335:5: note: 'replace' may change what 'e' owns, which can move or free w
   335 |     replace(e, e->cursor, 0, STR("\n"));
 edit.c:336:18: note: get 'doc.p' again from 'e' after the call
 ```
+
+</details>
 
 The Safe C editor is 361 lines, the C one 465, the Rust one 454. No lifetimes are written: `replace` takes `struct editor *e`,
 and that is enough to know it may change what `e` owns.
