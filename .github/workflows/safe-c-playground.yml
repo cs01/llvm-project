@@ -62,11 +62,3 @@ jobs:
           body: |
             clang.wasm + clang.js for the Safe C playground, built from ${{ github.sha }}.
             Experimental: compile errors only; libc headers are Emscripten's, without bounds annotations.
-
-  # Publish the page with the new compiler. (A workflow_run trigger would only fire
-  # from the default branch, nullability-safety; a local reusable workflow runs from here.)
-  deploy:
-    needs: build-wasm
-    permissions:
-      contents: write
-    uses: ./.github/workflows/safe-c-playground-pages.yml
