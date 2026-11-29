@@ -12,6 +12,16 @@ const picker = $('examples');
 
 let wasm = null; // { module } when the browser compiled it, else { bytes }
 
+// Until the compiler is ready, the panels show how loading is going (the status line alone
+// is easy to miss, and a panel saying only 'waiting' looked stuck).
+function loading(text, failed = false) {
+  statusEl.textContent = text;
+  for (const k of ['safe', 'plain']) {
+    setVerdict(k, failed ? 'rejected' : 'pending', failed ? 'failed' : 'loading');
+    $(`out-${k}`).textContent = text;
+  }
+}
+
 async function loadCompiler() {
   const resp = await fetch('clang.wasm.gz');
   if (!resp.ok) throw new Error(`clang.wasm.gz: HTTP ${resp.status}`);
@@ -21,14 +31,14 @@ async function loadCompiler() {
   const counter = new TransformStream({
     transform(chunk, ctl) {
       got += chunk.byteLength;
-      statusEl.textContent = `downloading compiler: ${mb(got)} of ${mb(total)} MB`;
+      loading(`downloading the compiler (once; the browser caches it): ${mb(got)} of ${mb(total)} MB`);
       ctl.enqueue(chunk);
     },
   });
   // GitHub Pages cannot serve the 107MB clang.wasm, so the page decompresses it here.
   const bytes = await new Response(
     resp.body.pipeThrough(counter).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-  statusEl.textContent = 'compiling the compiler';
+  loading('preparing the compiler (a few seconds)');
   try {
     wasm = { module: await WebAssembly.compile(bytes) };
   } catch (e) {
@@ -48,6 +58,7 @@ function runOnce(source, safe, gen) {
     const finish = (r) => { w.terminate(); resolve(r); };
     w.onmessage = (e) => finish(e.data);
     w.onerror = (e) => finish({ exitCode: -1, output: `worker error: ${e.message || 'unknown'}` });
+    setTimeout(() => finish({ exitCode: -1, output: 'the compiler did not answer in 60 s; this browser may not have the memory for it (try a desktop browser)' }), 60000);
     w.postMessage({ id: gen, safe, code: source,
       wasmModule: wasm.module, wasmBinary: wasm.bytes });
   });
@@ -217,6 +228,6 @@ window.addEventListener('hashchange', async () => {
     await loadCompiler();
     compileNow();
   } catch (e) {
-    statusEl.textContent = `could not load the compiler: ${e.message}`;
+    loading(`could not load the compiler: ${e.message}. It needs a recent desktop browser (Chrome, Firefox, Safari 16.4+) with about 1 GB of memory free.`, true);
   }
 })();
