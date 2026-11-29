@@ -3,8 +3,7 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const code = $('code');
-const gutter = $('gutter');
+const editor = CodeEditor.create($('editor'), { tabSize: 2 });
 const statusEl = $('status');
 const picker = $('examples');
 
@@ -71,11 +70,15 @@ async function compileNow() {
   running = [];
   for (const k of ['safe', 'plain']) setVerdict(k, 'pending', 'compiling');
   statusEl.textContent = 'compiling';
-  const source = code.value;
+  const source = editor.getValue();
   const t0 = performance.now();
-  const [safe, plain] = await Promise.all([runOnce(source, true, gen), runOnce(source, false, gen)]);
+  // One after the other: each clang instance reserves 256 MB, and two at once stalled phones.
+  const safe = await runOnce(source, true, gen);
   if (gen !== generation) return; // a newer edit started its own compile
   show('safe', safe);
+  if (editor.getValue() === source) editor.setMarkers(parseMarkers(safe.output)); // skip if edited meanwhile
+  const plain = await runOnce(source, false, gen);
+  if (gen !== generation) return;
   show('plain', plain);
   statusEl.textContent = `compiled in ${((performance.now() - t0) / 1000).toFixed(1)} s`;
 }
@@ -104,6 +107,16 @@ function render(text) {
   }).join('\n');
 }
 
+// Diagnostics in the user's file only (input.c); header diagnostics have another file name.
+function parseMarkers(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    const m = /^input\.c:(\d+):(\d+): (fatal error|error|warning|note): (.*)$/.exec(line);
+    if (m) out.push({ line: +m[1], column: +m[2], severity: m[3] === 'fatal error' ? 'error' : m[3], message: m[4] });
+  }
+  return out;
+}
+
 function setVerdict(k, cls, text) {
   const el = $(`verdict-${k}`);
   el.className = `verdict ${cls}`;
@@ -120,30 +133,11 @@ function show(k, r) {
 
 // --- editor --------------------------------------------------------------------------------
 
-function updateGutter() {
-  const n = code.value.split('\n').length;
-  let s = '';
-  for (let i = 1; i <= n; i++) s += i + '\n';
-  gutter.textContent = s;
-  gutter.scrollTop = code.scrollTop;
-}
-
-code.addEventListener('input', () => { updateGutter(); scheduleCompile(); });
-code.addEventListener('scroll', () => { gutter.scrollTop = code.scrollTop; });
-code.addEventListener('keydown', (e) => {
-  if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-  e.preventDefault();
-  // execCommand keeps the browser's undo history; setRangeText is the fallback.
-  if (!document.execCommand('insertText', false, '  ')) {
-    code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end');
-    code.dispatchEvent(new Event('input'));
-  }
-});
+// Compiling is debounced; the editor clears stale underlines itself when the text changes.
+editor.onChange(scheduleCompile);
 
 function setCode(text) {
-  code.value = text;
-  updateGutter();
-  scheduleCompile();
+  editor.setValue(text);
 }
 
 async function loadExample(name) {
@@ -191,7 +185,7 @@ async function decodeShare(s) {
 }
 
 $('share').addEventListener('click', async () => {
-  const url = `${location.origin}${location.pathname}${location.search}#code=${await encodeShare(code.value)}`;
+  const url = `${location.origin}${location.pathname}${location.search}#code=${await encodeShare(editor.getValue())}`;
   history.replaceState(null, '', url);
   picker.value = '';
   try {
