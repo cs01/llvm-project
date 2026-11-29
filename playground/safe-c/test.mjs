@@ -22,6 +22,9 @@ const expected = {
   'leak.c': "input.c:7:5: error: 'p' still owns memory when the function returns; free it first, or give it away",
   'double_free.c': "input.c:6:3: error: 's' is freed after it was freed on line 5",
   'text.c': null,
+  'text_stale.c': "input.c:9:3: error: 's.p' is passed to 'str_write' after the call to 'text_add' on line 8",
+  'vec_std.c': "input.c:11:11: error: 'first' is tested after the call to 'ints_add' on line 10",
+  'json.c': null,
 };
 
 const wasmPath = join(dir, 'clang.wasm');

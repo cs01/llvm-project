@@ -104,7 +104,10 @@
         <option value="use_after_free.c">use after free</option>
         <option value="leak.c">leak on one path</option>
         <option value="double_free.c">double free</option>
-        <option value="text.c">text.h (compiles)</option>
+        <option value="text.c">text.h: strings and numbers (compiles)</option>
+        <option value="text_stale.c">text.h: a view kept past a change</option>
+        <option value="vec_std.c">vec.h: a pointer kept past a push</option>
+        <option value="json.c">json.h: parse and walk (compiles)</option>
         <option value="" hidden>shared code</option>
       </select>
       <button id="share">Share</button>
