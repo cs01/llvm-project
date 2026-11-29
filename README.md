@@ -99,9 +99,11 @@ Where C has no safe way to do something, small headers in [safe-c-std](safe-c-st
 
 ## Get started
 
-Install the prebuilt compiler (macOS arm64, Linux x86_64):
+Install the prebuilt compiler (macOS arm64, Linux x86_64), or [try it in the browser](https://cs01.github.io/llvm-project/safe-c/):
 
 ```sh
+brew install cs01/safe-c/safe-c
+# or, without Homebrew:
 curl -fsSL https://raw.githubusercontent.com/cs01/llvm-project/safe-c/clang/utils/safe-c/install.sh | sh
 safecc hello.c    # clang -fsafe-c, with safe-c-std and (on macOS) the SDK set up
 ```
