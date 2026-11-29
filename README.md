@@ -1,5 +1,11 @@
 # Safe C
 
+C has been around since 1972. It is simple, ubiquitous, and loved by millions. It still runs the world: operating systems, databases, browsers, embedded devices. No matter how you feel about it, it's not going away any time soon, even with AI writing all the code. It is the de facto protocol languages use to talk to each other through Foreign Function Interfaces (FFI), and the language most of the software under everything else is written in.
+
+Despite all that, it is not a memory safe language.
+
+So whether you love it or hate it, you must accept it. And if we must accept it, we should make it as good as we can. Let's make it memory safe. Like *really* memory safe. Without changing its DNA. This project aims to keep the spirit of C and add memory safety on par with Rust.
+
 **C that cannot use memory after freeing it, run off the end of a buffer or follow a null pointer, and still reads like C.** A research preview.
 
 A fork of Clang with one flag, `-fsafe-c`, opted into one file at a time. What it cannot show is safe does not compile, or stops at
