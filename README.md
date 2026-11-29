@@ -99,10 +99,17 @@ Where C has no safe way to do something, small headers in [safe-c-std](safe-c-st
 
 ## Get started
 
+Install the prebuilt compiler (macOS arm64, Linux x86_64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cs01/llvm-project/safe-c/clang/utils/safe-c/install.sh | sh
+safecc hello.c    # clang -fsafe-c, with safe-c-std and (on macOS) the SDK set up
+```
+
 To see it first: [try/](try) has small programs with one bug each, and the command to compile them.
 
 
-1. **Build the compiler** ([building](safe-c-docs/building.md)), then compile one file: `clang -fsafe-c parser.c`. Start with the
+1. **Install or build the compiler** ([building](safe-c-docs/building.md)), then compile one file: `safecc parser.c`. Start with the
    file that reads untrusted input.
 2. **Fix what it reports.** Errors say what is wrong and what to write.
 3. **The marks you meet first:**

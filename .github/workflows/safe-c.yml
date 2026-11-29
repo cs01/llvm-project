@@ -105,10 +105,26 @@ jobs:
           mkdir -p $D/bin $D/lib
           cp -L build/bin/clang $D/bin/clang
           ln -s clang $D/bin/clang-safe-c
+          cp clang/utils/safe-c/safecc $D/bin/safecc
+          mkdir -p $D/share/safe-c-std
+          cp safe-c-std/*.h $D/share/safe-c-std/
           cp -R build/lib/clang $D/lib/
           if [ -f build/lib/libLTO.dylib ]; then cp build/lib/libLTO.dylib $D/lib/; fi
           cp README.md $D/
+          cp -R try $D/try
           tar czf $D.tar.gz $D
+
+      # The package as a user gets it: safecc rejects a use after move, and
+      # builds and runs a program using safe-c-std (macOS: linking needs the SDK).
+      - name: Packaged safecc works
+        run: |
+          D=safe-c-${{ matrix.name }}
+          $D/bin/safecc -fsyntax-only clang/utils/safe-c/smoke/move.c 2>&1 | grep -q "is used after it was passed" ||
+            { echo 'safecc did not reject a use after move'; exit 1; }
+          if [ "$RUNNER_OS" = macOS ]; then
+            $D/bin/safecc clang/utils/safe-c/smoke/hello.c -o hello && [ "$(./hello)" = "hello, safe c" ] ||
+              { echo 'safecc did not build hello.c'; exit 1; }
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
