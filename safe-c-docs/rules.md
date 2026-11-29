@@ -71,7 +71,7 @@ shows what they access.
 | A returned borrow comes from the first borrowed parameter | Core |
 | A pointer to a local does not outlive its block | - |
 | A `_View` is as if each of its pointers were a variable; behind a pointer it changes as `x = f(x)` | Core, CoreView (shape only) |
-| A call through a function pointer is a call to any function with its marks | CoreIndirect (lemma) |
+| A call through a function pointer is a call to any function with its annotations | CoreIndirect (lemma) |
 | An `_Unchecked` pointer is followed only in a `_Trusted` function | - |
 | A pointer a library returns until the next call (`getenv`) ends at that call | - |
 

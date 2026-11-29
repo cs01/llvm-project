@@ -18,7 +18,7 @@
 #define __SAFEC_H
 
 /* VS Code's IntelliSense parses with its own front end, which says it is clang
-   but rejects many of the marks. It gets plain C: every mark empty, as for gcc.
+   but rejects many of the annotations. It gets plain C: every annotation empty, as for gcc.
    The compiler, not the editor, checks Safe C. */
 #if defined(__INTELLISENSE__)
 #define __SAFEC_EDITOR 1
