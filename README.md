@@ -1,5 +1,7 @@
 # Safe C
 
+> **Moved.** Safe C now lives at **[github.com/safe-c-project/safe-c](https://github.com/safe-c-project/safe-c)** (website: [safe-c-project.github.io](https://safe-c-project.github.io)). This branch is no longer updated.
+
 C has been around since 1972. It is simple, ubiquitous, and loved by millions. It still runs the world: operating systems, databases, browsers, embedded devices. No matter how you feel about it, it's not going away any time soon, even with AI writing all the code. It is the de facto protocol languages use to talk to each other through Foreign Function Interfaces (FFI), and the language most of the software under everything else is written in.
 
 Despite all that, it is not a memory safe language.
