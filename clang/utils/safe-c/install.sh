@@ -1,11 +1,11 @@
 #!/bin/sh
 # Install the prebuilt Safe C compiler:
-#   curl -fsSL https://raw.githubusercontent.com/cs01/llvm-project/safe-c/clang/utils/safe-c/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/safe-c-project/safe-c/main/clang/utils/safe-c/install.sh | sh
 # Unpacks the newest safe-c-v* release into ~/.safe-c and links safecc into
 # ~/.local/bin. SAFEC_VERSION=safe-c-vX.Y.Z picks a release; SAFEC_HOME and
 # SAFEC_BIN change where it goes.
 set -eu
-repo=cs01/llvm-project
+repo=safe-c-project/safe-c
 home=${SAFEC_HOME:-$HOME/.safe-c}
 bindir=${SAFEC_BIN:-$HOME/.local/bin}
 

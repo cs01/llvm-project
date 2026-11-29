@@ -14,7 +14,7 @@ is C99, and the ABI does not change.
 
 It does not make every C program safe, and it is not proven sound: see [Limits](#limits).
 
-**Try it:** [in the browser](https://cs01.github.io/llvm-project/safe-c/), or `brew install cs01/safe-c/safe-c` and then `safecc file.c` ([more](#get-started)).
+**Try it:** [in the browser](https://safe-c-project.github.io/play/), or `brew install safe-c-project/tap/safe-c` and then `safecc file.c` ([more](#get-started)).
 
 ## What it looks like
 
@@ -107,12 +107,12 @@ Where C has no safe way to do something, small headers in [safe-c-std](safe-c-st
 
 ## Get started
 
-Install the prebuilt compiler (macOS arm64, Linux x86_64), or [try it in the browser](https://cs01.github.io/llvm-project/safe-c/):
+Install the prebuilt compiler (macOS arm64, Linux x86_64), or [try it in the browser](https://safe-c-project.github.io/play/):
 
 ```sh
-brew install cs01/safe-c/safe-c
+brew install safe-c-project/tap/safe-c
 # or, without Homebrew:
-curl -fsSL https://raw.githubusercontent.com/cs01/llvm-project/safe-c/clang/utils/safe-c/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/safe-c-project/safe-c/main/clang/utils/safe-c/install.sh | sh
 safecc hello.c    # clang -fsafe-c, with safe-c-std and (on macOS) the SDK set up
 ```
 
