@@ -1,0 +1,222 @@
+// Safe C playground: loads clang.wasm.gz once, then compiles the editor contents twice per
+// change (with -fsafe-c, and as plain C) in short-lived workers (see worker.js).
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const code = $('code');
+const gutter = $('gutter');
+const statusEl = $('status');
+const picker = $('examples');
+
+// --- loading -------------------------------------------------------------------------------
+
+let wasm = null; // { module } when the browser compiled it, else { bytes }
+
+async function loadCompiler() {
+  const resp = await fetch('clang.wasm.gz');
+  if (!resp.ok) throw new Error(`clang.wasm.gz: HTTP ${resp.status}`);
+  const total = Number(resp.headers.get('content-length')) || 30e6;
+  let got = 0;
+  const mb = (n) => (n / 1e6).toFixed(1);
+  const counter = new TransformStream({
+    transform(chunk, ctl) {
+      got += chunk.byteLength;
+      statusEl.textContent = `downloading compiler: ${mb(got)} of ${mb(total)} MB`;
+      ctl.enqueue(chunk);
+    },
+  });
+  // GitHub Pages cannot serve the 107MB clang.wasm, so the page decompresses it here.
+  const bytes = await new Response(
+    resp.body.pipeThrough(counter).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  statusEl.textContent = 'compiling the compiler';
+  try {
+    wasm = { module: await WebAssembly.compile(bytes) };
+  } catch (e) {
+    wasm = { bytes };
+  }
+}
+
+// --- compiling -----------------------------------------------------------------------------
+
+let generation = 0;
+let running = [];
+
+function runOnce(source, safe, gen) {
+  return new Promise((resolve) => {
+    const w = new Worker('worker.js');
+    running.push(w);
+    const finish = (r) => { w.terminate(); resolve(r); };
+    w.onmessage = (e) => finish(e.data);
+    w.onerror = (e) => finish({ exitCode: -1, output: `worker error: ${e.message || 'unknown'}` });
+    w.postMessage({ id: gen, safe, code: source,
+      wasmModule: wasm.module, wasmBinary: wasm.bytes });
+  });
+}
+
+async function compileNow() {
+  if (!wasm) return;
+  const gen = ++generation;
+  running.forEach((w) => w.terminate());
+  running = [];
+  for (const k of ['safe', 'plain']) setVerdict(k, 'pending', 'compiling');
+  statusEl.textContent = 'compiling';
+  const source = code.value;
+  const t0 = performance.now();
+  const [safe, plain] = await Promise.all([runOnce(source, true, gen), runOnce(source, false, gen)]);
+  if (gen !== generation) return; // a newer edit started its own compile
+  show('safe', safe);
+  show('plain', plain);
+  statusEl.textContent = `compiled in ${((performance.now() - t0) / 1000).toFixed(1)} s`;
+}
+
+let timer = 0;
+function scheduleCompile() {
+  clearTimeout(timer);
+  timer = setTimeout(compileNow, 400);
+}
+
+// --- output --------------------------------------------------------------------------------
+
+function esc(s) {
+  return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+}
+
+const DIAG = /^(.*?:\d+:\d+: |)(fatal error|error|warning|note)(: .*)$/;
+
+function render(text) {
+  return text.split('\n').map((line) => {
+    const m = DIAG.exec(line);
+    if (!m) return esc(line);
+    const kind = m[2] === 'fatal error' ? 'error' : m[2];
+    const loc = m[1] ? `<span class="loc">${esc(m[1])}</span>` : '';
+    return `${loc}<span class="k-${kind}">${esc(m[2])}</span>${esc(m[3])}`;
+  }).join('\n');
+}
+
+function setVerdict(k, cls, text) {
+  const el = $(`verdict-${k}`);
+  el.className = `verdict ${cls}`;
+  el.textContent = text;
+}
+
+function show(k, r) {
+  const errors = r.output.split('\n').filter((l) => /^(.*?:\d+:\d+: )?(fatal )?error: /.test(l)).length;
+  if (r.exitCode === 0 && errors === 0) setVerdict(k, 'accepted', 'accepted');
+  else setVerdict(k, 'rejected', `rejected: ${errors || 1} error${errors === 1 ? '' : 's'}`);
+  const out = r.output.trim();
+  $(`out-${k}`).innerHTML = out ? render(out) : '<span class="dim">no errors, no warnings</span>';
+}
+
+// --- editor --------------------------------------------------------------------------------
+
+function updateGutter() {
+  const n = code.value.split('\n').length;
+  let s = '';
+  for (let i = 1; i <= n; i++) s += i + '\n';
+  gutter.textContent = s;
+  gutter.scrollTop = code.scrollTop;
+}
+
+code.addEventListener('input', () => { updateGutter(); scheduleCompile(); });
+code.addEventListener('scroll', () => { gutter.scrollTop = code.scrollTop; });
+code.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault();
+  // execCommand keeps the browser's undo history; setRangeText is the fallback.
+  if (!document.execCommand('insertText', false, '  ')) {
+    code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end');
+    code.dispatchEvent(new Event('input'));
+  }
+});
+
+function setCode(text) {
+  code.value = text;
+  updateGutter();
+  scheduleCompile();
+}
+
+async function loadExample(name) {
+  const resp = await fetch(`examples/${name}`);
+  setCode(resp.ok ? await resp.text() : `// could not load examples/${name}\n`);
+}
+
+picker.addEventListener('change', () => {
+  if (picker.value) {
+    history.replaceState(null, '', location.pathname + location.search);
+    loadExample(picker.value);
+  }
+});
+
+// --- share links: #code=<base64url>, or #code=d.<base64url> when deflate-raw compressed ----
+
+function toB64url(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromB64url(s) {
+  const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+async function pipeBytes(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+
+async function encodeShare(text) {
+  const raw = new TextEncoder().encode(text);
+  if (typeof CompressionStream !== 'undefined') {
+    try { return 'd.' + toB64url(await pipeBytes(raw, new CompressionStream('deflate-raw'))); } catch (e) {}
+  }
+  return toB64url(raw);
+}
+
+async function decodeShare(s) {
+  if (s.startsWith('d.')) {
+    return new TextDecoder().decode(await pipeBytes(fromB64url(s.slice(2)), new DecompressionStream('deflate-raw')));
+  }
+  return new TextDecoder().decode(fromB64url(s));
+}
+
+$('share').addEventListener('click', async () => {
+  const url = `${location.origin}${location.pathname}${location.search}#code=${await encodeShare(code.value)}`;
+  history.replaceState(null, '', url);
+  picker.value = '';
+  try {
+    await navigator.clipboard.writeText(url);
+    statusEl.textContent = 'link copied';
+  } catch (e) {
+    statusEl.textContent = 'link is in the address bar';
+  }
+});
+
+async function codeFromHash() {
+  const m = /^#code=(.+)$/.exec(location.hash);
+  if (!m) return null;
+  try { return await decodeShare(m[1]); } catch (e) { return null; }
+}
+
+window.addEventListener('hashchange', async () => {
+  const shared = await codeFromHash();
+  if (shared !== null) { picker.value = ''; setCode(shared); }
+});
+
+// --- start ---------------------------------------------------------------------------------
+
+(async () => {
+  const shared = await codeFromHash();
+  if (shared !== null) {
+    picker.value = '';
+    setCode(shared);
+  } else {
+    picker.value = 'move.c';
+    await loadExample('move.c');
+  }
+  try {
+    await loadCompiler();
+    compileNow();
+  } catch (e) {
+    statusEl.textContent = `could not load the compiler: ${e.message}`;
+  }
+})();

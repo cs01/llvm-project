@@ -1,0 +1,55 @@
+# Deploys the Safe C playground (playground/safe-c) to gh-pages under safe-c/, with clang.js and
+# clang.wasm.gz from the safe-c-playground-latest prerelease. The rest of gh-pages (the
+# nullability playground at the root) is left as it is.
+name: Safe C playground pages
+
+on:
+  push:
+    branches: [safe-c-playground]
+    paths:
+      - 'playground/safe-c/**'
+      - '.github/workflows/safe-c-playground-pages.yml'
+  # GitHub only fires workflow_run from a workflow file on the default branch, so this trigger
+  # is inert while this file lives only on safe-c-playground.
+  workflow_run:
+    workflows: ["Safe C playground"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Same group as the nullability playground's deploy, so the two never push gh-pages at once.
+concurrency:
+  group: deploy-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: safe-c-playground
+          sparse-checkout: playground/safe-c
+
+      - name: Assemble the site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p site
+          cp -r playground/safe-c/* site/
+          rm -f site/test.mjs site/serve.ts
+          gh release download safe-c-playground-latest -R "${{ github.repository }}" \
+            -p clang.js -p clang.wasm.gz -D site
+          ls -lh site
+
+      - uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./site
+          destination_dir: safe-c
+          keep_files: true
+          commit_message: deploy safe c playground
