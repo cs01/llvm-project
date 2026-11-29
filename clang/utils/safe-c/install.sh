@@ -16,9 +16,11 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 # The fork's releases include other projects' tags; take the newest safe-c one
-# (the API lists newest first).
+# that has this platform's package (the API lists newest first; a new tag has
+# none for the hour CI takes to build them).
 version=${SAFEC_VERSION:-$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=100" |
-  grep -o '"tag_name": *"safe-c-v[^"]*"' | head -1 | sed 's/.*"\(safe-c-v[^"]*\)"/\1/')}
+  grep -o "/releases/download/safe-c-v[^/\"]*/safe-c-$plat\\.tar\\.gz" | head -1 |
+  sed 's|/releases/download/\([^/]*\)/.*|\1|')}
 [ -n "$version" ] || { echo "safe-c: found no safe-c release on github.com/$repo" >&2; exit 1; }
 
 # The install below replaces $home whole, so only ever an earlier install
