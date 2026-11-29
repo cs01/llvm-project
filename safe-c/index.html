@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safe C playground</title>
+<meta name="description" content="C with a borrow checker and bounds checks, in clang. Compiler runs in your browser.">
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #c9d1d9; --dim: #8b949e;
+    --error: #ff6b6b; --note: #56d4dd; --warn: #e3b341; --ok: #3fb950; --link: #58a6ff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  a { color: var(--link); }
+  header { padding: 16px 16px 8px; max-width: 1400px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 4px 0; color: var(--dim); }
+  .install { font-family: var(--mono); font-size: 12.5px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; display: block;
+    overflow-x: auto; white-space: nowrap; color: var(--text); margin-top: 8px; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 8px 16px 16px;
+    max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  select, button { font: inherit; font-size: 14px; color: var(--text); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: var(--dim); }
+  #status { color: var(--dim); font-size: 13px; font-family: var(--mono); }
+  .editor { display: flex; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 6px; height: 460px; overflow: hidden; }
+  @media (max-width: 860px) { .editor { height: 340px; } }
+  #gutter, #code { font: 13.5px/1.5 var(--mono); padding: 10px 0; margin: 0; }
+  #gutter { color: #6e7681; text-align: right; padding-left: 10px; padding-right: 10px;
+    user-select: none; overflow: hidden; border-right: 1px solid var(--border); min-width: 3.2em; }
+  #code { flex: 1; background: transparent; color: var(--text); border: 0; outline: none;
+    resize: none; padding-left: 10px; padding-right: 10px; white-space: pre; overflow: auto;
+    tab-size: 2; caret-color: var(--text); }
+  .outputs { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 6px;
+    min-width: 0; display: flex; flex-direction: column; }
+  .panel h2 { font: 600 13px var(--mono); margin: 0; padding: 8px 10px;
+    border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 8px;
+    flex-wrap: wrap; }
+  .verdict { font-weight: 600; }
+  .verdict.rejected { color: var(--error); }
+  .verdict.accepted { color: var(--ok); }
+  .verdict.pending { color: var(--dim); font-weight: 400; }
+  .panel pre { margin: 0; padding: 10px; font: 12.5px/1.45 var(--mono); white-space: pre-wrap;
+    word-break: break-word; min-height: 3em; max-height: 260px; overflow: auto; }
+  .panel.safe pre { min-height: 8em; }
+  .loc { font-weight: 700; color: #e6edf3; }
+  .k-error { color: var(--error); font-weight: 700; }
+  .k-warning { color: var(--warn); font-weight: 700; }
+  .k-note { color: var(--note); font-weight: 700; }
+  .dim { color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Safe C playground</h1>
+  <p>C with a borrow checker and bounds checks, in clang. Compiler runs in your browser.</p>
+  <p><a href="https://github.com/cs01/llvm-project/tree/safe-c">README and source</a>. Install on your machine:</p>
+  <code class="install">curl -fsSL https://raw.githubusercontent.com/cs01/llvm-project/safe-c/clang/utils/safe-c/install.sh | sh</code>
+</header>
+<main>
+  <section>
+    <div class="toolbar">
+      <select id="examples" aria-label="Example">
+        <option value="move.c">use after move</option>
+        <option value="vec.c">pointer into a growing vector</option>
+        <option value="use_after_free.c">use after free</option>
+        <option value="leak.c">leak on one path</option>
+        <option value="double_free.c">double free</option>
+        <option value="text.c">text.h (compiles)</option>
+        <option value="" hidden>shared code</option>
+      </select>
+      <button id="share">Share</button>
+      <span id="status">loading compiler</span>
+    </div>
+    <div class="editor">
+      <pre id="gutter" aria-hidden="true">1</pre>
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="C source"></textarea>
+    </div>
+  </section>
+  <section class="outputs">
+    <div class="panel safe">
+      <h2><span>clang -fsafe-c</span><span id="verdict-safe" class="verdict pending">waiting</span></h2>
+      <pre id="out-safe"></pre>
+    </div>
+    <div class="panel">
+      <h2><span>plain clang (same code)</span><span id="verdict-plain" class="verdict pending">waiting</span></h2>
+      <pre id="out-plain"></pre>
+    </div>
+  </section>
+</main>
+<script src="playground.js"></script>
+</body>
+</html>
