@@ -124,6 +124,9 @@ To see it first: [try/](try) has small programs with one bug each, and the comma
 
 4. **Not ready to fix a spot?** `__unsafe { }` around it, or `#pragma clang safe_c legacy` at the top of a header. A plain C
    library is called from a small `__unsafe` function, which answers for what it passes.
+5. **Still building with gcc, MSVC or plain clang?** Copy [safe-c-std/safec.h](safe-c-std/safec.h) into the project and
+   `#include "safec.h"` in each file. Other compilers see the marks as nothing. Under `-fsafe-c` the compiler's own copy
+   comes first, so an outdated copy in the project changes nothing.
 
 Every mark: [annotations](safe-c-docs/annotations.md). Every rule: [rules](safe-c-docs/rules.md) (frozen; ideas wait in
 [later](safe-c-docs/later.md)).
