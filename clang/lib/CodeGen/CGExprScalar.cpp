@@ -1083,6 +1083,30 @@ public:
   }
 
   /* TO_UPSTREAM(BoundsSafety) ON */
+  void emitSafeCCountOverflowChecks(const Expr *E) {
+    E = E->IgnoreParens();
+    if (const auto *BO = dyn_cast<BinaryOperator>(E);
+        BO && (BO->getOpcode() == BO_Mul || BO->getOpcode() == BO_Add) &&
+        BO->getType()->isIntegerType() &&
+        !BO->isIntegerConstantExpr(CGF.getContext())) {
+      bool Signed = BO->getType()->isSignedIntegerOrEnumerationType();
+      llvm::Intrinsic::ID ID =
+          BO->getOpcode() == BO_Mul
+              ? (Signed ? llvm::Intrinsic::smul_with_overflow
+                        : llvm::Intrinsic::umul_with_overflow)
+              : (Signed ? llvm::Intrinsic::sadd_with_overflow
+                        : llvm::Intrinsic::uadd_with_overflow);
+      Value *L = CGF.EmitScalarExpr(BO->getLHS());
+      Value *R = CGF.EmitScalarExpr(BO->getRHS());
+      Value *Pair = Builder.CreateBinaryIntrinsic(ID, L, R);
+      Value *Ok = Builder.CreateNot(Builder.CreateExtractValue(Pair, 1));
+      CGF.EmitBoundsSafetyTrapCheck(Ok, BNS_TRAP_GENERAL);
+    }
+    for (const Stmt *Child : E->children())
+      if (const auto *CE = dyn_cast_or_null<Expr>(Child))
+        emitSafeCCountOverflowChecks(CE);
+  }
+
   Value *VisitBoundsCheckExpr(BoundsCheckExpr *BCE) {
     typedef CodeGenFunction::OpaqueValueMappingData OVMD;
     SmallVector<OVMD, 4> bindings;
@@ -1095,6 +1119,13 @@ public:
       RAIIDisableUBSanChecks DisableChecks(CGF);
       // TODO(dliew): We should have a more specific opt-remark.
       CodeGenFunction::BoundsSafetyOptRemarkScope Scope(CGF, BNS_OR_GENERAL);
+      // Safe C: a count such as qsort's '__nel * __width' is checked against
+      // the bounds after it is computed, so if it wraps (n = 2^60 + 8 of
+      // 16-byte elements is 128 bytes) the check passes and the callee is told
+      // the real n. Every integer '*' and '+' in the check must not overflow.
+      // (The condition has no side effects, so computing parts twice is safe.)
+      if (CGF.getLangOpts().SafeC)
+        emitSafeCCountOverflowChecks(BCE->getCond());
       // TODO(dliew): We should have a more specific trap reason.
       CGF.EmitBoundsSafetyTrapCheck(BCE->getCond(), BNS_TRAP_GENERAL);
     }
@@ -1749,7 +1780,11 @@ Value *ScalarExprEmitter::EmitScalarCast(Value *Src, QualType SrcType,
     // If we can't recognize overflow as undefined behavior, assume that
     // overflow saturates. This protects against normal optimizations if we are
     // compiling with non-standard FP semantics.
-    if (!CGF.CGM.getCodeGenOpts().StrictFloatCastOverflow) {
+    // Safe C saturates, as Rust's 'as' does: an out-of-range value is
+    // undefined in C, so LLVM may assume (unsigned short)1e9f fits and drop
+    // the bounds checks that depend on it.
+    if (!CGF.CGM.getCodeGenOpts().StrictFloatCastOverflow ||
+        CGF.getLangOpts().SafeC) {
       llvm::Intrinsic::ID IID =
           IsSigned ? llvm::Intrinsic::fptosi_sat : llvm::Intrinsic::fptoui_sat;
       return Builder.CreateCall(CGF.CGM.getIntrinsic(IID, {DstTy, SrcTy}), Src);
@@ -2269,7 +2304,14 @@ Value *ScalarExprEmitter::VisitConvertVectorExpr(ConvertVectorExpr *E) {
   } else if (isa<llvm::IntegerType>(DstEltTy)) {
     assert(SrcEltTy->isFloatingPointTy() && "Unknown real conversion");
     CodeGenFunction::CGFPOptionsRAII FPOptions(CGF, E);
-    if (DstEltType->isSignedIntegerOrEnumerationType())
+    bool Signed = DstEltType->isSignedIntegerOrEnumerationType();
+    if (CGF.getLangOpts().SafeC) // saturating, as for scalars
+      Res = Builder.CreateCall(
+          CGF.CGM.getIntrinsic(Signed ? llvm::Intrinsic::fptosi_sat
+                                      : llvm::Intrinsic::fptoui_sat,
+                               {DstTy, Src->getType()}),
+          Src);
+    else if (Signed)
       Res = Builder.CreateFPToSI(Src, DstTy, "conv");
     else
       Res = Builder.CreateFPToUI(Src, DstTy, "conv");
@@ -3271,7 +3313,16 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
     if (E->getType()->isVectorType() && DestTy->isVectorType()) {
       // TODO: Support constrained FP intrinsics.
       QualType DstElTy = DestTy->castAs<VectorType>()->getElementType();
-      if (DstElTy->isSignedIntegerOrEnumerationType())
+      bool Signed = DstElTy->isSignedIntegerOrEnumerationType();
+      if (CGF.getLangOpts().SafeC) { // saturating, as for scalars
+        Value *V = Visit(E);
+        return Builder.CreateCall(
+            CGF.CGM.getIntrinsic(Signed ? llvm::Intrinsic::fptosi_sat
+                                        : llvm::Intrinsic::fptoui_sat,
+                                 {ConvertType(DestTy), V->getType()}),
+            V);
+      }
+      if (Signed)
         return Builder.CreateFPToSI(Visit(E), ConvertType(DestTy), "conv");
       return Builder.CreateFPToUI(Visit(E), ConvertType(DestTy), "conv");
     }

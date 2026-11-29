@@ -1,0 +1,22 @@
+{
+  // Safe C errors come from the fork's compiler, not IntelliSense: these tasks put them in Problems.
+  // Cmd+Shift+B checks the open file; "Run Task" > "Safe C: build and run file" builds it to /tmp and runs it.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Safe C: check file",
+      "type": "shell",
+      "command": "SDKROOT=$(xcrun --show-sdk-path) '${workspaceFolder}/build.noindex/bin/clang' -fsafe-c -fsyntax-only -fno-color-diagnostics -I'${workspaceFolder}/safe-c-std' '${file}'",
+      "problemMatcher": { "base": "$gcc", "fileLocation": "absolute" },
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "silent", "clear": true }
+    },
+    {
+      "label": "Safe C: build and run file",
+      "type": "shell",
+      "command": "SDKROOT=$(xcrun --show-sdk-path) '${workspaceFolder}/build.noindex/bin/clang' -fsafe-c -fno-color-diagnostics -g -I'${workspaceFolder}/safe-c-std' '${file}' -o /tmp/safec-'${fileBasenameNoExtension}' && /tmp/safec-'${fileBasenameNoExtension}'; echo \"exit $?\"",
+      "problemMatcher": { "base": "$gcc", "fileLocation": "absolute" },
+      "presentation": { "reveal": "always", "focus": true, "clear": true }
+    }
+  ]
+}

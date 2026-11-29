@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/tests/pool.c -o /tmp/pool
 /* A graph by handles: edges that go stale are found out, not followed. */
 #include "../pool.h"
 #include <stdio.h>

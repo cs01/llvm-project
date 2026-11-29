@@ -17,7 +17,7 @@ It does not make every C program safe, and it is not proven sound: see [Limits](
 int main(void) {
   struct text in = {0};
   struct json j = {0};
-  if (!file_read("people.json", &in).ok || !json_parse(&j, text_str(&in)).ok) {
+  if (file_read("people.json", &in) != 0 || !json_parse(&j, text_str(&in)).ok) {
     json_free(&j);
     text_free(&in);
     return 1;
@@ -99,10 +99,17 @@ Where C has no safe way to do something, small headers in [safe-c-std](safe-c-st
 
 ## Get started
 
+Install the prebuilt compiler (macOS arm64, Linux x86_64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cs01/llvm-project/safe-c/clang/utils/safe-c/install.sh | sh
+safecc hello.c    # clang -fsafe-c, with safe-c-std and (on macOS) the SDK set up
+```
+
 To see it first: [try/](try) has small programs with one bug each, and the command to compile them.
 
 
-1. **Build the compiler** ([building](safe-c-docs/building.md)), then compile one file: `clang -fsafe-c parser.c`. Start with the
+1. **Install or build the compiler** ([building](safe-c-docs/building.md)), then compile one file: `safecc parser.c`. Start with the
    file that reads untrusted input.
 2. **Fix what it reports.** Errors say what is wrong and what to write.
 3. **The marks you meet first:**
@@ -129,10 +136,11 @@ Every mark: [annotations](safe-c-docs/annotations.md). Every rule: [rules](safe-
 | **Attacked four times** | blind attacks found 34, 32, 33, then 19 root causes, all fixed; the fixes and the later rules have not been attacked |
 | **Threads** | data races are checked only for data marked `_Guarded_by` a lock |
 | **Containers** | `vec.h` holds owners (`VEC_OWNED`); `map.h` holds plain data |
+| **Heap contents** | `malloc` and `realloc` return zeroed bytes; a block another library allocated (`strdup` in libc) can still bring a few stale bytes of slack through a `realloc` |
 | **Platform** | macOS (arm64) with Apple's SDK; Linux builds, but glibc's headers have no annotations |
 | **Cost** | 0% to 7% run time on the programs above, against the same code in plain Clang; ported libraries from 0.58x to 1.28x |
 
-Ported libraries: jsmn, inih, parson and cJSON with ownership on (cJSON's references are not sound), lz4 without. Every open item:
+Ported libraries: jsmn, inih, parson, puff (zlib's reference inflate) and cJSON with ownership on (cJSON's references are not sound), lz4 without. Every open item:
 [open issues](safe-c-notes/review-2026-11-23.md), and `clang/utils/safe-c/holes`.
 
 ## Juliet

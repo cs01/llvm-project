@@ -102,6 +102,10 @@ public:
 
   void emitDeferredDecls();
 
+  /// The name of the CIR record type made for this record ("A", or "A.0" for
+  /// a second 'struct A' in another scope), or "" if it has none.
+  llvm::StringRef getRecordTypeName(const clang::RecordDecl *rd);
+
   /// Generate these even if nothing refers to them.
   void emitEvenIfUnused(llvm::ArrayRef<const clang::FunctionDecl *> fns);
 };

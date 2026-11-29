@@ -5,7 +5,7 @@ after freeing it, run off a buffer, follow a null pointer or read the wrong unio
 [safe-c-docs/rules.md](safe-c-docs/rules.md) (the rules) and [safe-c-docs/later.md](safe-c-docs/later.md) (what waits).
 
 This file is for anyone pointing an agent at the repo. It says what is in scope, where the code is, and how a change is judged.
-A change is judged only by the gates below, so read that part twice.
+A change is judged by the gates below.
 
 ## What matters, in order
 
@@ -36,12 +36,14 @@ A language change (a new mark, a rule that accepts more code) starts as an issue
 |---|---|
 | `clang/lib/Sema/SemaSafeC.cpp` | Type-level rules (bounds, null, casts, unions, library functions), and the table of every Safe C error message |
 | `clang/lib/Sema/SafeCState.h` | Per-file state for those rules |
+| `clang/lib/Sema/SemaSafeCTags.cpp` | Tagged unions (`_Tagged_by`, `_When`): which member a read may use |
 | `clang/lib/CIR/FrontendAction/SafeCOwnership.cpp` | Ownership: use after free, double free, leaks, borrows, on ClangIR |
+| `clang/lib/CIR/FrontendAction/SafeCOwnershipRules.h` | The ownership checks on declarations (marks, library contracts), used by `SafeCOwnership.cpp` |
 | `clang/lib/Headers/safec.h` | The marks (`_Owned`, `_Nullable`, ...); `safe-c-std/safec.h` is a copy for other compilers and must stay identical |
 | `safe-c-std/` | Safe library headers (`text.h`, `vec.h`, `json.h`, ...), programs written with them, misuse tests |
 | `safe-c-lean/` | Lean 4 model of the rules and its soundness theorem |
 | `clang/test/*/safe-c-*` | lit tests, one per rule |
-| `clang/utils/safe-c/` | The gates: corpus, holes, CVE replay, libc check, docs check |
+| `clang/utils/safe-c/` | The gates: corpus, holes, CVE replay, libc check, docs check; `ref-flags` is the ASan build every hole judge compares against |
 
 New errors go in the table in `SemaSafeC.cpp` and are issued with `S.SafeCDiag(Loc, "key")`. Do not add Safe C diagnostics to
 `DiagnosticSemaKinds.td` or state to `Sema.h`: an edit there rebuilds most of Clang (10 minutes) where a table entry takes seconds.
@@ -70,16 +72,20 @@ clang/utils/safe-c/check-all.sh lit corpus   # just these
 | `lit` | Each rule's tests: the errors are exactly the expected ones |
 | `corpus` | About 10,000 programs written to break Safe C. Fails if the compiler newly **accepts** a program and ASan finds a memory error in it (a hole), if it newly accepts one not signed off in `corpus/accepted.txt`, or if it crashes on a new one |
 | `holes` | Every hole found so far stays closed |
-| `cve` | 21 real bugs from the Magma benchmark stay blocked, and their fixed versions still compile and run |
+| `cve` | 21 real bugs from the Magma benchmark (23 programs) stay blocked, and their fixed versions still compile and run; fails if fewer programs ran |
 | `libc` | What each C99 library function is allowed to do |
 | `misuse` | Wrong uses of the `safe-c-std` headers are rejected |
 | `docs` | Every example in the docs gives the error it shows, word for word |
 | `ports` | Ported libraries build and pass their own tests |
 | `headers` | The two copies of `safec.h` match |
-| `lean` | The Lean model builds with no `sorry` |
+| `lean` | The Lean model builds, every file is imported, and no proof is skipped (`sorry`, `axiom`, ...) |
 
 Run the narrowest gate while you work (one lit test: `build.noindex/bin/llvm-lit -v clang/test/Sema/safe-c-union.c`), and every
 gate before you open a pull request.
+
+For a change that accepts more code, also run `bun clang/utils/safe-c/corpus/check.ts --audit` (about 10 minutes): it builds
+every accepted program with Safe C and ASan and must report no holes. It needs an ASan runtime whose ABI matches the fork
+(Homebrew's LLVM, or `ASAN_LINK=path/to/clang`).
 
 ## Rules for a change
 

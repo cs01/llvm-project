@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/tests/text.c -o /tmp/text
 /* Splitting, numbers and growing text, with no strtok, strchr or strcpy. */
 #include "../text.h"
 /* (exit, not return: a failed check ends the test, with whatever it holds) */

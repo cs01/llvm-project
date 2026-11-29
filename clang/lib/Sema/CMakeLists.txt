@@ -46,6 +46,7 @@ add_clang_library(clangSema
   SemaBPF.cpp
   SemaBase.cpp
   SemaSafeC.cpp
+  SemaSafeCTags.cpp
   SemaBoundsSafety.cpp
   SemaCXXScopeSpec.cpp
   SemaCast.cpp

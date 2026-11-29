@@ -15955,6 +15955,11 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
   if (VarDecl *Var = dyn_cast<VarDecl>(RealDecl)) {
     QualType Type = Var->getType();
 
+    // Safe C: a jump over this declaration skips the zero fill a local gets
+    // there, so the jump checker looks at it (JumpDiagnostics.cpp).
+    if (getLangOpts().SafeC && Var->hasLocalStorage())
+      setFunctionHasBranchProtectedScope();
+
     /* TO_UPSTREAM(BoundsSafety) ON*/
     if (getLangOpts().BoundsSafety)
       CheckValueTerminatedUninitialized(Var);
@@ -18636,11 +18641,16 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
   if (getLangOpts().SafeC && FD &&
       llvm::any_of(FD->specific_attrs<AnnotateAttr>(), [](const AnnotateAttr *A) {
         return A->getAnnotation() == "safec_no_bounds_checks";
-      }) &&
-      !llvm::any_of(FD->specific_attrs<SuppressAttr>(), [](const SuppressAttr *A) {
-        return llvm::is_contained(A->diagnosticIdentifiers(), "safe-c");
-      }))
-    SafeCDiag(FD->getLocation(), "no-bounds-checks-needs-unsafe") << FD;
+      })) {
+    if (!llvm::any_of(FD->specific_attrs<SuppressAttr>(), [](const SuppressAttr *A) {
+          return llvm::is_contained(A->diagnosticIdentifiers(), "safe-c");
+        }))
+      SafeCDiag(FD->getLocation(), "no-bounds-checks-needs-unsafe") << FD;
+    else if (Body)
+      // The '__unsafe' is what lets this function drop its checks, so it is
+      // used even when the body has nothing else Safe C would reject.
+      noteSafeCUnsafeRegionUsed(Body->getBeginLoc());
+  }
   if (getLangOpts().SafeC && FD && Body &&
       !SourceMgr.isInSystemHeader(FD->getLocation()))
     checkSafeCPointerKindsIn(*this, Body);
@@ -19389,6 +19399,21 @@ void Sema::AddKnownFunctionAttributesForReplaceableGlobalAllocationFunction(
 void Sema::AddKnownFunctionAttributes(FunctionDecl *FD) {
   if (FD->isInvalidDecl())
     return;
+
+  // Safe C: C leaves passing NULL to a library function undefined unless the
+  // function says otherwise, and most C libraries mark those parameters
+  // nonnull. Apple's <time.h> does not for these, so ctime(0) compiled and
+  // crashed inside libc. (Not optimizing: the checker enforces it, nothing
+  // assumes it.)
+  if (getLangOpts().SafeC && FD->isExternC() && FD->getIdentifier() &&
+      llvm::is_contained({"ctime", "localtime", "gmtime", "mktime", "ctime_r",
+                          "localtime_r", "gmtime_r", "asctime_r", "difftime",
+                          "strftime"},
+                         FD->getName()))
+    for (ParmVarDecl *PVD : FD->parameters())
+      if (QualType T = PVD->getType();
+          T->isPointerType() && !T->getNullability())
+        PVD->setType(Context.getAttributedType(attr::TypeNonNull, T, T));
 
   // Both format and format_arg attributes require a function prototype.
   const bool HasPrototype = FD->getType()->isFunctionProtoType();

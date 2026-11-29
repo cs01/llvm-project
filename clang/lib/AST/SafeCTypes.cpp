@@ -257,4 +257,21 @@ const VarDecl *rootVar(const Expr *E) {
   return VD && !VD->hasGlobalStorage() ? VD : nullptr;
 }
 
+bool sameStructWritten(const RecordDecl *A, const RecordDecl *B) {
+  A = A->getDefinition();
+  B = B->getDefinition();
+  if (!A || !B || A->isUnion() != B->isUnion())
+    return false;
+  PrintingPolicy PP(A->getASTContext().getLangOpts());
+  auto FA = A->field_begin(), FB = B->field_begin();
+  for (; FA != A->field_end() && FB != B->field_end(); ++FA, ++FB)
+    if (FA->getName() != FB->getName() ||
+        FA->getType().getAsString(PP) != FB->getType().getAsString(PP) ||
+        FA->isBitField() != FB->isBitField() ||
+        (FA->isBitField() &&
+         FA->getBitWidthValue() != FB->getBitWidthValue()))
+      return false;
+  return FA == A->field_end() && FB == B->field_end();
+}
+
 } // namespace clang::safec

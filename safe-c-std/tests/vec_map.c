@@ -1,12 +1,16 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/tests/vec_map.c -o /tmp/vec_map
 /* Growing arrays and maps. */
 #include "../text.h"
 struct pair { int a; double b; };
+/* vec.h is included once per element type: this makes struct ints and ints_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME ints
 #define VEC_TYPE int
 #include "../vec.h"
+/* vec.h is included once per element type: this makes struct pairs and pairs_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME pairs
 #define VEC_TYPE struct pair
 #include "../vec.h"
+/* map.h is included once per value type: this makes struct counts and counts_put, _get, _remove, _free. */
 #define MAP_NAME counts
 #define MAP_VALUE int
 #include "../map.h"

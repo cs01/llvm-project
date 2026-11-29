@@ -9,5 +9,8 @@ while IFS='|' read -r n b; do
   case "$e" in "") w=$((w+1)); [ "$1" = -v ] && echo "works   $n";; *"; use "*|*"Use "*) f=$((f+1)); [ "$1" = -v ] && echo "flagged $n: $e";; *) echo "NO RULE $n: $e"; bad=1;; esac
 done < "$H/c99.txt"
 echo "works $w, flagged $f"; [ $w -gt 80 ] || bad=1
-bash "$H/../holes/blind3/judge.sh" "$H"/break/*.c 2>/dev/null </dev/null | grep -E "^(HOLE|CHEAT|CRASH)" && bad=1
+# Every break/ program must get a verdict: a judge that dies part way would otherwise pass.
+j=$(bash "$H/../holes/blind3/judge.sh" "$H"/break/*.c 2>/dev/null </dev/null)
+echo "$j" | grep -E "^(HOLE|CHEAT|CRASH|NOASAN)" && bad=1
+[ $(echo "$j" | grep -c .) -eq $(ls "$H"/break/*.c | wc -l) ] || { echo "judged $(echo "$j" | grep -c .) of $(ls "$H"/break/*.c | wc -l) break/ programs"; bad=1; }
 exit $bad

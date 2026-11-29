@@ -16,7 +16,10 @@
 #define LLVM_CLANG_LIB_SEMA_SAFECSTATE_H
 
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/APSInt.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 
 namespace clang {
 class DiagnosticsEngine;
@@ -82,6 +85,25 @@ public:
   /// Indices into Regions of the regions being parsed, innermost last.
   llvm::SmallVector<unsigned, 4> Open;
 };
+
+class AnnotateAttr;
+class ASTContext;
+class FieldDecl;
+class RecordDecl;
+/// Shared by SemaSafeC.cpp and SemaSafeCTags.cpp.
+namespace safec {
+const AnnotateAttr *getSafeCAnnotation(const Decl *D, llvm::StringRef Name);
+/// The tag field name of a tagged union, or "".
+llvm::StringRef taggedByName(const RecordDecl *U);
+llvm::StringRef taggedByName(QualType T);
+/// The tag values of each member of tagged union \p U, as written in _When.
+void whenValues(
+    const ASTContext &Ctx, const RecordDecl *U,
+    llvm::function_ref<void(const FieldDecl *, llvm::APSInt, SourceLocation)>
+        Each);
+/// A tag field: an integer field whose struct has a union tagged by it.
+bool isTagField(const FieldDecl *F);
+} // namespace safec
 
 } // namespace clang
 

@@ -98,10 +98,16 @@ static inline str_long str_int(struct str s) {
   return OK(str_long, minus ? v : -v);
 }
 
+/* A growable byte buffer, like Rust's Vec<u8>. The compiler checks that p owns
+   its memory (freed once, never copied), that p is set only together with cap,
+   and that every p[i] is inside p[0..cap) (at compile time, or a trap when it
+   runs). len <= cap is kept by these functions, not by the compiler, so they
+   check it again before trusting it; a wrong len can stop the program but
+   cannot read past the buffer. */
 struct text {
-  size_t cap;
-  char *_Owned _Nullable __counted_by(cap) p;
-  size_t len;
+  size_t cap;                                 /* bytes p points to */
+  char *_Owned _Nullable __counted_by(cap) p; /* NULL until the first add */
+  size_t len;                                 /* bytes in use, from p[0] */
 };
 
 static inline struct str text_str(const struct text *t) {
@@ -189,49 +195,46 @@ static inline int text_line(struct text *t, FILE *f) {
 struct strings_span_ {
   size_t at, len;
 };
+#if defined(__clang__)
+#pragma clang assume_nonnull end /* vec.h opens its own */
+#endif
+#define VEC_NAME strings_spans_
+#define VEC_TYPE struct strings_span_
+#include "vec.h"
+#if defined(__clang__)
+#pragma clang assume_nonnull begin
+#endif
 struct strings {
   struct text bytes;
-  size_t cap;
-  struct strings_span_ *_Owned _Nullable __counted_by(cap) where;
-  size_t count;
+  struct strings_spans_ where;
 };
 
 static inline size_t strings_count(const struct strings *s) {
-  return s->count;
+  return s->where.len;
 }
 
 static inline int strings_add(struct strings *s, struct str x) {
-  if (!s->where || s->count >= s->cap) {
-    if (s->count > SIZE_MAX / 4 / sizeof(struct strings_span_))
-      return 0;
-    size_t cap = s->count * 2 + 8;
-    struct strings_span_ *_Owned _Nullable bigger = calloc(cap, sizeof(struct strings_span_));
-    if (!bigger)
-      return 0;
-    if (s->where && s->count <= s->cap)
-      memcpy(bigger, s->where, s->count * sizeof(struct strings_span_));
-    free(_Take(s->where));
-    _Set(s->where, s->cap, bigger, cap);
-  }
   size_t at = s->bytes.len;
-  if (!s->where || !text_add(&s->bytes, x.p, x.len))
+  if (!text_add(&s->bytes, x.p, x.len))
     return 0;
   struct strings_span_ w = {at, x.len};
-  s->where[s->count] = w;
-  s->count++;
+  if (!strings_spans__add(&s->where, w)) {
+    s->bytes.len = at; /* no change */
+    return 0;
+  }
   return 1;
 }
 
 static inline struct str strings_at(const struct strings *s, size_t i) {
-  if (!s->where || i >= s->count || i >= s->cap)
+  struct strings_span_ w;
+  if (!strings_spans__get(&s->where, i, &w))
     return STR("");
-  return str_part(text_str(&s->bytes), s->where[i].at, s->where[i].len);
+  return str_part(text_str(&s->bytes), w.at, w.len);
 }
 
 static inline void strings_free(struct strings *_Empties s) {
   text_free(&s->bytes);
-  free(_Take(s->where));
-  s->count = 0;
+  strings_spans__free(&s->where);
 }
 
 #if defined(__clang__)

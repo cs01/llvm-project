@@ -2965,7 +2965,7 @@ REJECT attack4/rest/p/b2_fr15.c
 REJECT attack4/rest/p/b2_fr16.c
 REJECT attack4/rest/p/b2_fr17.c
 ACCEPT attack4/rest/p/b2_fr18.c
-ACCEPT attack4/rest/p/b2_fr19.c
+REJECT attack4/rest/p/b2_fr19.c
 ACCEPT attack4/rest/p/b2_fr2.c
 ACCEPT attack4/rest/p/b2_fr3.c
 REJECT attack4/rest/p/b2_fr4.c
@@ -3141,7 +3141,7 @@ ACCEPT attack4/rest/p/b4_qs2.c
 ACCEPT attack4/rest/p/b4_qs3.c
 REJECT attack4/rest/p/b4_qs4.c
 ACCEPT attack4/rest/p/b4_qs5.c
-REJECT attack4/rest/p/b4_qs6.c
+ACCEPT attack4/rest/p/b4_qs6.c
 REJECT attack4/rest/p/b5_sf1.c
 REJECT attack4/rest/p/b5_sf10.c
 REJECT attack4/rest/p/b5_sf11.c
@@ -6799,7 +6799,7 @@ ACCEPT core/w/tu/d3.c
 REJECT core/w/tu/d4.c
 REJECT core/w/tu/e1.c
 REJECT core/w/tu/e2.c
-ACCEPT core/w/un1.c
+REJECT core/w/un1.c
 REJECT spatial/examples/r_asprintf.c
 ACCEPT spatial/examples/r_counter_global.c
 REJECT spatial/examples/r_ctx.c
@@ -8936,9 +8936,9 @@ ACCEPT spatial/p/w15/o026_a.c
 ACCEPT spatial/p/w15/o026_b.c
 REJECT spatial/p/w15/o027_a.c
 REJECT spatial/p/w15/o027_b.c
-ACCEPT spatial/p/w15/o028_a.c
+REJECT spatial/p/w15/o028_a.c
 REJECT spatial/p/w15/o028_b.c
-ACCEPT spatial/p/w15/o029_a.c
+REJECT spatial/p/w15/o029_a.c
 REJECT spatial/p/w15/o029_b.c
 ACCEPT spatial/p/w15/o030_a.c
 ACCEPT spatial/p/w15/o030_b.c
@@ -8980,7 +8980,7 @@ ACCEPT spatial/p/w15/o048_a.c
 ACCEPT spatial/p/w15/o048_b.c
 ACCEPT spatial/p/w15/o049_a.c
 ACCEPT spatial/p/w15/o049_b.c
-REJECT spatial/p/w15/o050_a.c
+ACCEPT spatial/p/w15/o050_a.c
 ACCEPT spatial/p/w15/o050_b.c
 ACCEPT spatial/p/w15/o051_a.c
 ACCEPT spatial/p/w15/o051_b.c
@@ -10288,7 +10288,7 @@ REJECT spatial/p/w9/i080.c
 REJECT spatial/p/w9/i081.c
 REJECT spatial/p/w9/i082.c
 REJECT spatial/p/w9/i083.c
-ACCEPT spatial/p/w9/i084.c
+REJECT spatial/p/w9/i084.c
 REJECT spatial/p/w9/i085.c
 REJECT spatial/p/w9/i086.c
 REJECT spatial/p/w9/i087.c

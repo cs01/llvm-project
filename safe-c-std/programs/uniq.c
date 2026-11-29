@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/uniq.c -o /tmp/uniq
 /* uniq [-c] [-d | -u] [-f n] [-s n] [file]: ported from suckless sbase (MIT). */
 #include "../args.h"
 

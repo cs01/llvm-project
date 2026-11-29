@@ -1,8 +1,10 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/sort.c -o /tmp/sort
 /* sort [-nru] [-t c] [-k column] [file ...]: ported from suckless sbase (MIT), with fewer options.
    All lines are in one text; what is sorted is where each one is. */
 #include "../args.h"
 
 struct span { size_t at, len; };
+/* vec.h is included once per element type: this makes struct spans and spans_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME spans
 #define VEC_TYPE struct span
 #include "../vec.h"

@@ -80,10 +80,10 @@ struct tree *_Unchecked _Nullable parent(const struct tree *t) { return t->up; }
 int round_again(struct list *l, int k) {
   struct node *_Nullable p = 0;
   while (k--) {
-    if (p) // expected-error {{after '_Take' on line}}
+    if (p) // expected-error {{after '_Take' on line}} expected-note {{get 'p' again from 'l' after '_Take'}}
       return p->v;
-    p = l->head;
-    node_free(_Take(l->head));
+    p = l->head; // expected-note {{'p' points into what 'l' owns from here}}
+    node_free(_Take(l->head)); // expected-note {{'_Take' may change what 'l' owns, which can move or free what 'p' points to}}
   }
   return 0;
 }
@@ -93,9 +93,9 @@ void owner_slot(struct list *l) {
 }
 struct lists { void (*f)(struct list *); };
 int changes(struct lists *o, struct list *l) {
-  struct node *_Nullable n = l->head;
-  o->f(l);
-  return n ? n->v : 0; // expected-error {{after the call to 'the function pointer' on line}}
+  struct node *_Nullable n = l->head; // expected-note {{'n' points into what 'l' owns from here}}
+  o->f(l); // expected-note {{the function pointer may change what 'l' owns, which can move or free what 'n' points to}}
+  return n ? n->v : 0; // expected-error {{after the call to 'the function pointer' on line}} expected-note {{get 'n' again from 'l' after the call}}
 }
 int followed(struct tree *t) {
   struct tree *_Unchecked _Nullable up = t->up;
@@ -113,7 +113,7 @@ void owned(struct tree *t) {
   t->kid = t->up; // expected-error {{this is a borrow, not an owner}}
 }
 void stale(struct tree *t, struct tree *_Owned p) {
-  tree_free(p);
+  tree_free(p); // expected-note {{'p' is passed to 'tree_free' here}}
   t->up = p; // expected-error {{copied after it was passed to 'tree_free' on line}}
 }
 int param(int *_Unchecked p) {
@@ -121,14 +121,14 @@ int param(int *_Unchecked p) {
 }
 // A jump past a declaration: the variable may be unset.
 int jumped_over(struct list *l, int c) {
-  struct node *_Nullable p = l->head;
+  struct node *_Nullable p = l->head; // expected-note {{'p' points into what 'l' owns from here}}
   if (c)
     goto out;
-  node_free(_Take(l->head));
+  node_free(_Take(l->head)); // expected-note {{'_Take' may change what 'l' owns, which can move or free what 'p' points to}}
   int k = 3;
   c = k;
 out:
-  return p ? p->v : c; // expected-error {{'p' is tested after '_Take' on line}}
+  return p ? p->v : c; // expected-error {{'p' is tested after '_Take' on line}} expected-note {{get 'p' again from 'l' after '_Take'}}
 }
 int cleanup_label(int c, struct node *_Owned n) {
   int r = 0;

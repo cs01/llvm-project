@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/CIR/FrontendAction/SafeCOwnership.h"
+#include "SafeCOwnershipRules.h"
 #include "mlir/IR/Dominance.h"
 #include "mlir/Pass/PassManager.h"
 #include "clang/AST/RecursiveASTVisitor.h"
@@ -31,49 +32,34 @@
 
 using namespace clang;
 
+using namespace clang::safec_ownership;
+
 namespace {
 
-StringRef pointerKind(QualType T) { return safec::pointerKind(T); }
-bool isOwned(QualType T) { return pointerKind(T) == "owned"; }
-
-/// Every level of a pointer to pointers is an owner.
-bool ownedAtEveryLevel(QualType T) {
-  while (const ArrayType *AT = T->getAsArrayTypeUnsafe())
-    T = AT->getElementType();
-  for (; T->isPointerType(); T = T->getPointeeType())
-    if (!T->getPointeeType()->isFunctionType() && !isOwned(T))
-      return false;
-  return true;
-}
-
 //===----------------------------------------------------------------------===//
-// Library contracts, by what a call does with pointers. A function whose
-// prototype has no pointer needs none. Left out on purpose: strtok, va_list, and
-// whatever keeps a pointer (putenv, setvbuf, pthread_create).
+// Library contracts (the Lib kinds are in SafeCOwnershipRules.h)
 //===----------------------------------------------------------------------===//
 
-enum class Lib {
-  None,
-  Frees,        // takes the owner in the first argument
-  Owner,        // returns a new owner
-  ZeroedOwner,  // the same, zero-filled
-  Reads,        // accesses memory during the call only, returns no pointer
-  InsideFirst,  // the same, and the result is null or inside the first argument
-  InsideSecond, // the same, the second
-  Callback,     // reads, and calls the function it is given during the call or,
-                // when that takes no pointer, at any time
-  EndOut,       // reads, and sets *arg 2 to null or inside the first argument
-  OwnerOut,     // reads, and sets *arg 1 to a new owner, or null, or not at all
-  Reallocs,     // takes the owner in the first argument, returns a new one
-  Stops,        // never returns
-  Static,       // returns a pointer to storage that lives as long as the program
-  UntilNextCall // returns a pointer into storage a later call may change
-};
-
-Lib libraryContract(StringRef N) {
+StringRef libName(StringRef N) {
   if (N.consume_front("__builtin_"))
     N.consume_front("___");
   N.consume_back("_chk");
+  return N;
+}
+
+// The function that frees what a library function in the table returns, for
+// libraries whose headers do not say (Apple's do not).
+StringRef tableCloser(StringRef N) {
+  return llvm::StringSwitch<StringRef>(libName(N))
+      .Cases({"malloc", "calloc", "realloc", "strdup", "strndup", "realpath"}, "free")
+      .Cases({"fopen", "fdopen", "tmpfile"}, "fclose")
+      .Case("popen", "pclose")
+      .Case("opendir", "closedir")
+      .Default("");
+}
+
+Lib libraryContract(StringRef N) {
+  N = libName(N);
   return llvm::StringSwitch<Lib>(N)
       .Cases({"free", "fclose", "pclose", "closedir"}, Lib::Frees)
       .Case("realloc", Lib::Reallocs)
@@ -132,8 +118,15 @@ StringRef cName(StringRef N) {
 
 using Value = mlir::Value;
 
+// What made an owner, and the only functions that may free it.
+struct Maker {
+  std::string Name;
+  SmallVector<std::string, 2> Closers;
+};
+
 struct Node {
   enum Kind { Own, Dead, Static, Borrow } K = Dead;
+  const Maker *Made = nullptr; // Own: null when not known
   Value Parent;          // Borrow
   bool Capable = false;  // Borrow: may change what the object owns
   std::string Why;       // Dead: what ended it
@@ -146,10 +139,20 @@ struct Node {
   // Own: known to be null on this path, so it holds nothing. Dead: on another
   // path it was not freed, which a return reports.
   bool Null = false, Leaky = false;
+  // For the notes on a "used after" error only. Not part of sameAs: they must
+  // never change the fixpoint or a verdict. Like Why, they follow whichever
+  // path's story a join kept.
+  struct Story {
+    mlir::LocationAttr SetAt; // where the borrow was made
+    mlir::LocationAttr EndAt; // Dead: the operation that ended it
+    Value From;               // Dead: the root it borrowed from when it ended
+    std::string Note;         // Dead: what EndAt did, as a note there
+    std::string After;        // Dead by a change: "the call", to take it again after
+  } Tell;
   bool sameAs(const Node &O) const {
     return K == O.K && Parent == O.Parent && Field == O.Field &&
            Record == O.Record && Same == O.Same && Null == O.Null &&
-           Leaky == O.Leaky;
+           Leaky == O.Leaky && Made == O.Made;
   }
   void hang(Value From) {
     Parent = From;
@@ -219,457 +222,10 @@ struct Rejected {
   mlir::Location Loc;
   std::string Message;
   SmallVector<mlir::Location, 2> Around = {};
+  // Notes after the error; a null location means at the error.
+  SmallVector<std::pair<mlir::LocationAttr, std::string>, 3> Notes = {};
 };
 
-//===----------------------------------------------------------------------===//
-// Checks on declarations, for a whole file
-//===----------------------------------------------------------------------===//
-
-class FileRules {
-public:
-  ASTContext &Ctx;
-  Sema &S;
-  std::string ResourceDir; // safec.h and the compiler's other headers
-  FileRules(Sema &S, StringRef ResourceDir)
-      : Ctx(S.Context), S(S), ResourceDir(ResourceDir) {}
-
-  bool trusted(const FunctionDecl *FD) const {
-    for (const FunctionDecl *R : FD->redecls())
-      for (const auto *A : R->specific_attrs<AnnotateAttr>())
-        if (A->getAnnotation() == "safec_trusted")
-          return true;
-    return false;
-  }
-  bool mine(const Decl *D) const {
-    SourceManager &SM = Ctx.getSourceManager();
-    if (D->getLocation().isInvalid() || SM.isInSystemHeader(D->getLocation()))
-      return false;
-    return ResourceDir.empty() ||
-           !SM.getFilename(SM.getExpansionLoc(D->getLocation()))
-                .starts_with(ResourceDir);
-  }
-  bool hasOwners(QualType T) const {
-    T = Ctx.getBaseElementType(T).getCanonicalType();
-    if (T->isPointerType() || T->isBlockPointerType())
-      return true;
-    if (const auto *AT = T->getAs<AtomicType>())
-      return hasOwners(AT->getValueType());
-    const RecordDecl *RD = T->getAsRecordDecl();
-    RD = RD ? RD->getDefinition() : nullptr;
-    // A library's struct holds the library's pointers.
-    return RD && mine(RD) &&
-           llvm::any_of(RD->fields(), [&](const FieldDecl *F) {
-             return hasOwners(F->getType());
-           });
-  }
-  /// Changing it could free something: it holds an owner or a borrow. (Not
-  /// '_Static', '_Unchecked' or function pointers, which nothing frees.)
-  bool canFree(QualType T) const {
-    // (The marks are sugar on the type: read them before it is made canonical.)
-    while (const auto *AT = Ctx.getAsArrayType(T))
-      T = AT->getElementType();
-    if (T->isFunctionPointerType())
-      return false;
-    if (T->isPointerType() || T->isBlockPointerType()) {
-      StringRef K = pointerKind(T);
-      return K != "static" && K != "unchecked";
-    }
-    T = T.getCanonicalType();
-    if (const auto *AT = T->getAs<AtomicType>())
-      return canFree(AT->getValueType());
-    const RecordDecl *RD = T->getAsRecordDecl();
-    RD = RD ? RD->getDefinition() : nullptr;
-    if (RD && !mine(RD))
-      return true;
-    return RD && llvm::any_of(RD->fields(), [&](const FieldDecl *F) {
-             return canFree(F->getType());
-           });
-  }
-  void error(SourceLocation L, const Twine &Msg) {
-    DiagnosticsEngine &D = Ctx.getDiagnostics();
-    D.Report(L, D.getCustomDiagID(DiagnosticsEngine::Error, "%0")) << Msg.str();
-  }
-
-  /// A '_View' struct holds borrows, each as if it were a variable of its own:
-  /// it lives in locals and parameters.
-  const RecordDecl *view(QualType T) const {
-    const RecordDecl *RD = T->getAsRecordDecl();
-    RD = RD ? RD->getDefinition() : nullptr;
-    if (RD && mine(RD))
-      for (const auto *A : RD->specific_attrs<AnnotateAttr>())
-        if (A->getAnnotation() == "safec_view")
-          return RD;
-    return nullptr;
-  }
-  static unsigned pointersIn(const RecordDecl *RD) {
-    return llvm::count_if(RD->fields(), [](const FieldDecl *F) {
-      return F->getType()->isPointerType() && !F->getType()->isFunctionPointerType();
-    });
-  }
-  /// A view reached through a pointer, or in an array.
-  bool indirectView(QualType T) const {
-    bool Through = false;
-    for (;; Through = true) {
-      if (T->isPointerType())
-        T = T->getPointeeType();
-      else if (const ArrayType *AT = T->getAsArrayTypeUnsafe())
-        T = AT->getElementType();
-      else
-        return Through && view(T);
-    }
-  }
-  /// Changing a view with one pointer is 'x = f(x)': the pointer it leaves with
-  /// is inside the one it came with.
-  bool changesView(QualType T) const {
-    return T->isPointerType() && !T->getPointeeType().isConstQualified() &&
-           view(T->getPointeeType());
-  }
-  bool constViewPointer(QualType T) const {
-    return T->isPointerType() && T->getPointeeType().isConstQualified() &&
-           view(T->getPointeeType());
-  }
-
-  /// Constant at every level, so its pointers are the ones it was initialized
-  /// with, and those are addresses of globals and literals.
-  bool isTable(QualType T) const {
-    QualType E = Ctx.getBaseElementType(T);
-    if (!E.isConstQualified())
-      return false;
-    if (E->isPointerType())
-      return !E->getPointeeType()->isPointerType() && !E->isFunctionPointerType() &&
-             !isOwned(E) && !hasOwners(E->getPointeeType());
-    const RecordDecl *RD = E->getAsRecordDecl();
-    RD = RD ? RD->getDefinition() : nullptr;
-    return RD && mine(RD) && !RD->isUnion() &&
-           llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
-             return !hasOwners(F->getType()) ||
-                    pointerKind(F->getType()) == "static";
-           });
-  }
-
-  /// What a function type promises about its pointers; nothing if it has no rule.
-  std::optional<SmallVector<std::string, 4>> marks(const FunctionProtoType *P) const {
-    if (!P || P->isVariadic())
-      return std::nullopt;
-    SmallVector<std::string, 4> Out;
-    auto Add = [&](QualType T) {
-      if (indirectView(T))
-        return false;
-      if (T->isPointerType()
-              ? T->getPointeeType()->isPointerType() || T->isFunctionPointerType()
-              : hasOwners(T))
-        return false;
-      Out.push_back(pointerKind(T).str());
-      return true;
-    };
-    for (QualType T : P->getParamTypes())
-      if (!Add(T))
-        return std::nullopt;
-    if (!Add(P->getReturnType()))
-      return std::nullopt;
-    return Out;
-  }
-  /// The address of an '_Unchecked' pointer, where any pointer may be put.
-  static bool pointsToUnchecked(QualType T) {
-    return T->isPointerType() && T->getPointeeType()->isPointerType() &&
-           !T->getPointeeType()->getPointeeType()->isPointerType() &&
-           pointerKind(T->getPointeeType()) == "unchecked";
-  }
-  /// `char *_Static const *`: pointers that live as long as the program, which
-  /// nothing changes through this. Main's arguments can be passed as one.
-  static bool pointsToStatic(QualType T) {
-    return T->isPointerType() && T->getPointeeType()->isPointerType() &&
-           T->getPointeeType().isConstQualified() &&
-           T->getPointeeType()->getPointeeType()->isAnyCharacterType() &&
-           pointerKind(T->getPointeeType()) == "static";
-  }
-  static const FunctionProtoType *pointedProto(QualType T) {
-    return T->isFunctionPointerType()
-               ? T->getPointeeType()->getAs<FunctionProtoType>()
-               : nullptr;
-  }
-
-  /// A struct whose pointers are all functions or '_Static' can be shared: a
-  /// store to one is checked wherever it is.
-  bool isShareable(QualType T) const {
-    T = Ctx.getBaseElementType(T);
-    if (T->isPointerType())
-      return false;
-    const RecordDecl *RD = T->getAsRecordDecl();
-    RD = RD ? RD->getDefinition() : nullptr;
-    return RD && mine(RD) && !RD->isUnion() &&
-           llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
-             QualType FT = F->getType(), E = Ctx.getBaseElementType(FT);
-             return !hasOwners(FT) || isShareable(FT) ||
-                    (E->isFunctionPointerType() && marks(pointedProto(E))) ||
-                    (pointerKind(FT) == "unchecked" && E->isPointerType() &&
-                     !E->getPointeeType()->isPointerType()) ||
-                    (pointerKind(FT) == "static" && E->isPointerType() &&
-                     !hasOwners(E->getPointeeType()));
-           });
-  }
-  /// An initializer runs in no function body: the functions it names.
-  void initializer(const Expr *Init) {
-    struct Names : RecursiveASTVisitor<Names> {
-      FileRules &R;
-      llvm::SmallPtrSet<const Expr *, 4> Called;
-      explicit Names(FileRules &R) : R(R) {}
-      bool VisitCallExpr(CallExpr *C) {
-        Called.insert(C->getCallee()->IgnoreParenImpCasts());
-        return true;
-      }
-      bool VisitDeclRefExpr(DeclRefExpr *E) {
-        if (Called.contains(E))
-          return true;
-        const auto *F = dyn_cast<FunctionDecl>(E->getDecl());
-        if (F && (!R.mine(F) || F->getBuiltinID()))
-          R.error(E->getExprLoc(), "a library's prototype says nothing of what it "
-                                   "frees; write a small function that calls it");
-        return true;
-      }
-    } W(*this);
-    if (Init)
-      W.TraverseStmt(const_cast<Expr *>(Init));
-  }
-
-  /// (With one member there is nothing to confuse it with.)
-  static bool inUnion(const FieldDecl *F) {
-    const RecordDecl *RD = F->getParent();
-    return RD->isUnion() && std::distance(RD->field_begin(), RD->field_end()) > 1;
-  }
-  void field(const FieldDecl *F) {
-    QualType T = F->getType(), E = Ctx.getBaseElementType(T);
-    if (view(E) || indirectView(T))
-      return error(F->getLocation(), "a '_View' lives only in locals and parameters; "
-                                     "keep its fields here as owners or indexes");
-    if (view(Ctx.getCanonicalTagType(F->getParent()))) {
-      bool Plain = T->isFunctionPointerType()
-                       ? marks(pointedProto(T)).has_value()
-                       : T->isPointerType() && pointerKind(T).empty() &&
-                             !T->getPointeeType()->isPointerType();
-      if (hasOwners(T) && !Plain)
-        error(F->getLocation(), "a '_View' holds borrows and numbers; a pointer here "
-                                "has no mark and does not point to a pointer");
-      return;
-    }
-    if (!E->isPointerType()) {
-      if (inUnion(F) && hasOwners(E))
-        error(F->getLocation(), "a union holding owners has no checked access; "
-                                "use one field per member");
-      return;
-    }
-    if (E->isFunctionPointerType() && !inUnion(F)) {
-      if (!marks(pointedProto(E)))
-        error(F->getLocation(), "this function pointer's type has no rule: its "
-                                "parameters may not be pointers to pointers, "
-                                "function pointers, '...' or structs that own "
-                                "memory");
-    } else if (inUnion(F))
-      error(F->getLocation(), "a union holding pointers has no checked access; "
-                              "use one field per member");
-    else if (pointerKind(T) == "static" && !hasOwners(E->getPointeeType()))
-      return;
-    else if (pointerKind(T) == "unchecked" && !E->getPointeeType()->isPointerType())
-      return;
-    else if (!ownedAtEveryLevel(T))
-      error(F->getLocation(),
-            "'" + F->getNameAsString() +
-                "' stores a borrow, which nothing can end when its owner does; "
-                "if it frees what it points to declare it '_Owned', if it is a "
-            "literal or a global '_Static', otherwise "
-                "pass the pointer as a parameter or keep an index; a back "
-            "pointer may be '_Unchecked'");
-  }
-  void global(const VarDecl *V) {
-    if (V->hasInit())
-      initializer(V->getInit());
-    if (!hasOwners(V->getType()) || isTable(V->getType()) || isShareable(V->getType()))
-      return;
-    bool Pointers = Ctx.getBaseElementType(V->getType())->isPointerType();
-    error(V->getLocation(), "'" + V->getNameAsString() +
-                                "' is shared by the whole program and holds a "
-                                "pointer" +
-                                (Pointers ? "; if it never changes put 'const' "
-                                            "after the '*', otherwise keep it"
-                                          : "; keep it") +
-                                " in a struct that main owns and pass that");
-  }
-  void function(const FunctionDecl *FD) {
-    auto Bad = [&](SourceLocation L, const Twine &M) { error(L, M); };
-    QualType R = FD->getReturnType();
-    if (R->isPointerType() && R->getPointeeType()->isPointerType())
-      Bad(FD->getLocation(), "returns a pointer to a pointer, which has no rule; "
-                             "return the inner pointer");
-    if (R->isPointerType() && pointerKind(R) == "static" &&
-        hasOwners(R->getPointeeType()))
-      Bad(FD->getLocation(), "a '_Static' result points to nothing that owns memory");
-    auto IsBorrow = [&](QualType T) {
-      return view(T) || (T->isPointerType() && !T->isFunctionPointerType() &&
-                         !isOwned(T) && pointerKind(T) != "unchecked" &&
-                         pointerKind(T) != "static");
-    };
-    auto First = llvm::find_if(FD->parameters(), [&](const ParmVarDecl *P) {
-      return IsBorrow(P->getType());
-    });
-    if (indirectView(R))
-      Bad(FD->getLocation(), "a pointer to a '_View' is not returned; return the "
-                             "'_View' itself");
-    else if (const RecordDecl *V = view(R);
-             V && (pointersIn(V) != 1 || First == FD->param_end()))
-      Bad(FD->getLocation(), "a '_View' is returned only if it has one pointer, which "
-                             "comes from the first parameter that is not '_Owned'");
-    if (IsBorrow(R) && pointerKind(R) != "static" && First != FD->param_end()) {
-      QualType T = (*First)->getType();
-      const RecordDecl *V = view(T->isPointerType() ? T->getPointeeType() : T);
-      if (V && pointersIn(V) != 1)
-        Bad(FD->getLocation(), "which pointer of the '_View' the result comes from "
-                               "cannot be told; pass that pointer");
-    }
-    if (!R->isPointerType() && hasOwners(R) && !view(R))
-      Bad(FD->getLocation(), "a struct that owns memory is returned by value, "
-                             "which copies its owners; fill one through a pointer");
-    for (const ParmVarDecl *P : FD->parameters()) {
-      QualType T = P->getType();
-      if (T->isFunctionPointerType()) {
-        if (!marks(pointedProto(T)))
-          Bad(P->getLocation(), "this function pointer's type has no rule: its "
-                                "parameters may not be pointers to pointers, "
-                                "function pointers, '...' or structs that own "
-                                "memory");
-      } else if (T->isPointerType() && T->getPointeeType()->isPointerType() &&
-               !pointsToUnchecked(T) && !pointsToStatic(T) && !FD->isMain())
-        Bad(P->getLocation(), "a pointer to a pointer parameter has no rule; "
-                              "pass the struct that holds the pointer");
-      else if (T->isPointerType() && pointerKind(T) == "static" &&
-               hasOwners(T->getPointeeType()))
-        Bad(P->getLocation(), "a '_Static' parameter points to nothing that owns "
-                              "memory");
-      else if (changesView(T)) {
-        unsigned Changed = llvm::count_if(FD->parameters(), [&](const ParmVarDecl *Q) {
-          return changesView(Q->getType());
-        });
-        // (With several pointers, only its numbers change.)
-        if (pointersIn(view(T->getPointeeType())) == 1 && (Changed > 1 || (!isOwned(R) && (R->isPointerType() || hasOwners(R)))))
-          Bad(P->getLocation(), "a function that changes a '_View' changes one, and "
-                                "returns a number, an owner or nothing");
-        else if (T->getNullability() == NullabilityKind::Nullable)
-          Bad(P->getLocation(), "a '_View' that is changed is always there; remove "
-                                "'_Nullable'");
-      } else if (indirectView(T) && !constViewPointer(T))
-        Bad(P->getLocation(), "a '_View' is passed by value or as a pointer");
-      else if (!T->isPointerType() && hasOwners(T) && !view(T))
-        Bad(P->getLocation(), "a struct that owns memory is passed by value, "
-                              "which copies its owners; pass a pointer");
-    }
-    if (const FunctionDecl *Prev = FD->getPreviousDecl())
-      if (pointerKind(Prev->getReturnType()) != pointerKind(R))
-        Bad(FD->getLocation(), "an earlier declaration marks the result differently");
-    if (const FunctionDecl *Prev = FD->getPreviousDecl())
-      for (unsigned I = 0; I < FD->getNumParams() && I < Prev->getNumParams(); ++I)
-        if (pointerKind(FD->getParamDecl(I)->getType()) !=
-            pointerKind(Prev->getParamDecl(I)->getType()))
-          Bad(FD->getParamDecl(I)->getLocation(),
-              "an earlier declaration marks this parameter differently");
-  }
-
-  struct Local {
-    const VarDecl *VD;
-    std::string Scope;
-  };
-
-  /// Checks a body, and lists its variables with the blocks they live in.
-  llvm::StringMap<SmallVector<Local, 1>> body(const FunctionDecl *FD) {
-    struct Walk : RecursiveASTVisitor<Walk> {
-      FileRules &R;
-      llvm::StringMap<SmallVector<Local, 1>> Locals;
-      std::string Scope = "/";
-      unsigned Next = 0;
-      explicit Walk(FileRules &R) : R(R) {}
-      bool TraverseStmt(Stmt *St) {
-        if (!St || !isa<CompoundStmt, ForStmt, IfStmt, WhileStmt, SwitchStmt,
-                        DoStmt, StmtExpr>(St))
-          return RecursiveASTVisitor::TraverseStmt(St);
-        size_t Size = Scope.size();
-        Scope += std::to_string(++Next) + "/";
-        bool Ok = RecursiveASTVisitor::TraverseStmt(St);
-        Scope.resize(Size);
-        return Ok;
-      }
-      bool VisitVarDecl(VarDecl *V) {
-        if (isa<ParmVarDecl>(V))
-          return true;
-        Locals[V->getName()].push_back({V, Scope});
-        QualType T = V->getType(), E = R.Ctx.getBaseElementType(T);
-        if (V->hasInit() && (V->hasGlobalStorage() || T->isRecordType() ||
-                             T->isArrayType()))
-          R.initializer(V->getInit());
-        if (V->hasGlobalStorage() && (R.isTable(T) || R.isShareable(T)))
-          return true;
-        if (V->isStaticLocal() && R.hasOwners(T))
-          R.error(V->getLocation(), "a static local holding a pointer has no rule; "
-                                    "pass it as a parameter");
-        if (E->isFunctionPointerType() &&
-            (T->isArrayType() || !R.marks(pointedProto(E))))
-          R.error(V->getLocation(), "this function pointer's type has no rule; "
-                                    "call the function by name");
-        if (R.indirectView(T))
-          R.error(V->getLocation(), "a '_View' is not kept in an array or behind a "
-                                    "pointer; use the variable itself");
-        if (V->hasAttr<CleanupAttr>())
-          R.error(V->getLocation(), "'cleanup' has no ownership rule; free it "
-                                    "by name");
-        bool Nested = E->isPointerType() && (T->isArrayType() ||
-                                             E->getPointeeType()->isPointerType());
-        if (Nested && !ownedAtEveryLevel(T))
-          R.error(V->getLocation(), "this holds pointers that are not owners, "
-                                    "which nothing can end when their owner does");
-        return true;
-      }
-      bool VisitCompoundLiteralExpr(CompoundLiteralExpr *E) {
-        R.initializer(E->getInitializer());
-        return true;
-      }
-      bool VisitCallExpr(CallExpr *C) {
-        const FunctionDecl *F = C->getDirectCallee();
-        if (F && (F->getBuiltinID() == Builtin::BI__builtin_unreachable ||
-                  F->getBuiltinID() == Builtin::BI__builtin_assume))
-          R.error(C->getExprLoc(), "this is believed, not checked; call 'abort()' "
-                                   "where the program must not get to");
-        return true;
-      }
-      bool VisitCStyleCastExpr(CStyleCastExpr *C) {
-        // Bounds checks contain casts the compiler made up, with no '(' of
-        // their own.
-        SourceLocation L = R.Ctx.getSourceManager().getSpellingLoc(C->getBeginLoc());
-        bool Invalid = false;
-        const char *P = R.Ctx.getSourceManager().getCharacterData(L, &Invalid);
-        // '(char *)malloc(n)' says nothing new.
-        const Expr *From = C->getSubExpr()->IgnoreParenImpCasts();
-        if (From->getType()->isVoidPointerType() && isa<CallExpr>(From))
-          return true;
-        // Between numbers, nothing is owned (bounds and alignment are checked
-        // elsewhere).
-        QualType Bytes = From->getType()->isArrayType()
-                             ? R.Ctx.getBaseElementType(From->getType())
-                             : From->getType()->getPointeeType();
-        if (!Bytes.isNull() && Bytes->isArithmeticType() &&
-            C->getType()->isPointerType() &&
-            (C->getType()->getPointeeType()->isArithmeticType() ||
-             C->getType()->isVoidPointerType()))
-          return true;
-        if (C->getType()->isPointerType() && !Invalid && *P == '(' &&
-            !C->getSubExpr()->isNullPointerConstant(
-                R.Ctx, Expr::NPC_ValueDependentIsNotNull))
-          R.error(C->getExprLoc(), "a pointer cast has no ownership rule; declare "
-                                   "the pointer with the type it has, or cast in a "
-                                   "small function marked '_Trusted'");
-        return true;
-      }
-    } W(*this);
-    W.TraverseStmt(FD->getBody());
-    return std::move(W.Locals);
-  }
-};
 
 //===----------------------------------------------------------------------===//
 // One function
@@ -697,6 +253,7 @@ class FunctionCheck {
   llvm::DenseMap<Value, Var> Vars;
   llvm::DenseMap<Value, std::string> Globals;
   llvm::DenseSet<Value> Temporaries;
+  std::map<std::string, Maker> Makers; // what Node::Made points to, one per name so the state converges
   llvm::DenseMap<mlir::Block *, State> In;
   SmallVector<mlir::Block *, 16> Work;
   int FirstBorrow = -1;
@@ -851,20 +408,57 @@ private:
     Node *N = node(V);
     if (!N)
       fail(nameOf(V) + " may be unset here");
-    else if (N->K == Node::Dead)
+    else if (N->K == Node::Dead) {
+      bool First = !Failure;
       fail(ended(V, What.str(), N->Why.empty() ? StringRef("it ended") : StringRef(N->Why)));
-    else
+      if (First)
+        explain(V, N->Tell);
+    } else
       return N;
     return nullptr;
   }
-  void kill(Value V, const Twine &Why) {
+  /// Notes for a use of the dead V: where it came from, what ended it, and
+  /// what to write instead. A note whose place or names are not known is left
+  /// out.
+  void explain(Value V, const Node::Story &T) {
+    std::string Name = written(V);
+    Name = Name.empty() ? "this pointer" : "'" + Name + "'";
+    std::string From = T.From ? rootName(T.From) : "";
+    auto &Notes = Failure->Notes;
+    if (T.SetAt)
+      Notes.push_back({T.SetAt, From.empty() ? Name + " is set here"
+                                             : Name + " points into what '" + From +
+                                                   "' owns from here"});
+    if (T.EndAt && !T.Note.empty())
+      Notes.push_back({T.EndAt, T.After.empty() ? T.Note
+                                                : T.Note + ", which can move or free what " +
+                                                      Name + " points to"});
+    if (T.EndAt && !T.After.empty() && !From.empty())
+      Notes.push_back({mlir::LocationAttr(),
+                       "get " + Name + " again from '" + From + "' after " + T.After});
+  }
+  /// Note: what the operation that ends V does, as a note there. After: set
+  /// when it ends V by changing what V's root owns.
+  void kill(Value V, const Twine &Why, StringRef Note = "", StringRef After = "",
+            Value From = Value()) {
     Node *N = node(V);
     if (!N || N->K == Node::Static)
       return;
+    Node::Story T;
+    if (N->K == Node::Borrow) {
+      T.SetAt = N->Tell.SetAt;
+      T.From = From;
+    }
+    if (Cur)
+      T.EndAt = Cur->getLoc();
+    T.Note = Note.str();
+    T.After = After.str();
     *N = Node();
     N->Why = Why.str();
+    N->Tell = std::move(T);
   }
-  template <class Pred> void killIf(Pred P, const Twine &Why) {
+  template <class Pred>
+  void killIf(Pred P, const Twine &Why, StringRef Note = "", StringRef After = "") {
     SmallVector<Value, 8> Out;
     for (auto &KV : S->N)
       if (KV.second.K == Node::Borrow && P(KV.first))
@@ -879,8 +473,12 @@ private:
             Out.push_back(KV.first);
             break;
           }
+    // (Roots before any is killed: a killed node has no parent.)
+    SmallVector<Value, 8> Roots;
     for (Value V : Out)
-      kill(V, Why);
+      Roots.push_back(rootOf(*S, V));
+    for (auto [V, Root] : llvm::zip(Out, Roots))
+      kill(V, Why, Note, After, Root);
   }
   /// X and V are in different fields of one struct, whose owners are separate
   /// trees: what V's owns may change without ending X.
@@ -1137,11 +735,12 @@ private:
     }
     return std::nullopt;
   }
-  void killDescendants(Value Of, const Twine &Why) {
-    killIf([&](Value V) { return V != Of && isAncestor(*S, Of, V); }, Why);
+  void killDescendants(Value Of, const Twine &Why, StringRef Note = "") {
+    killIf([&](Value V) { return V != Of && isAncestor(*S, Of, V); }, Why, Note);
   }
   /// What V's object owns changes: every other borrow with its root ends.
-  void mutate(Value V, const Twine &Why) {
+  /// Act and After name the operation for the notes: "'f'" and "the call".
+  void mutate(Value V, const Twine &Why, StringRef Act, StringRef After) {
     Node *N = live(V, "change");
     if (!N)
       return;
@@ -1163,7 +762,7 @@ private:
           return X != V && !llvm::is_contained(Anc, X) && rootOf(*S, X) == Root &&
                  !disjoint(X, V);
         },
-        Why);
+        Why, changeNote(V, Act), After);
   }
   /// V is about to mean something else: its borrows now hang off its parent.
   void reparent(Value V) {
@@ -1186,9 +785,40 @@ private:
     if (N->K != Node::Own)
       return fail("this is not an owner");
     std::string W = Why.str() + here();
-    killDescendants(V, W);
+    std::string Name = written(V), Note;
+    if (!Name.empty()) {
+      // "passed to 'realloc' (which may free it)": "here" before the aside.
+      std::string WhyS = Why.str();
+      StringRef Act = WhyS, Aside;
+      if (size_t P = Act.find(" ("); P != StringRef::npos)
+        std::tie(Act, Aside) = std::make_pair(Act.take_front(P), Act.drop_front(P));
+      Note = "'" + Name + "' is " + Act.str() + " here" + Aside.str();
+    }
+    killDescendants(V, W, Note);
     S->N[V] = Node();
     S->N[V].Why = W;
+    if (Cur && !Note.empty()) {
+      S->N[V].Tell.EndAt = Cur->getLoc();
+      S->N[V].Tell.Note = Note;
+    }
+  }
+  /// written(), and a parameter by its name: a root is often the parameter
+  /// itself, which written() leaves unnamed. (Notes only; error texts keep
+  /// written().)
+  std::string rootName(Value V) {
+    std::string Out = written(V);
+    if (auto A = mlir::dyn_cast<mlir::BlockArgument>(V);
+        Out.empty() && A && A.getOwner() == &Fn.getBody().front() &&
+        A.getArgNumber() < FD->getNumParams())
+      Out = FD->getParamDecl(A.getArgNumber())->getName().str();
+    return Out;
+  }
+  std::string changeNote(Value V, StringRef Act) {
+    std::string Owner = written(V);
+    if (Owner.empty())
+      Owner = rootName(rootOf(*S, V));
+    return Act.str() + " may change what " +
+           (Owner.empty() ? std::string("its object") : "'" + Owner + "'") + " owns";
   }
   void setNode(Value V, Node N) {
     reparent(V);
@@ -1201,10 +831,14 @@ private:
       const Node *P = node(Parent);
       if (!P || P->K == Node::Dead) {
         N.Why = P ? P->Why : "its source ended";
+        if (P)
+          N.Tell = P->Tell;
         return N;
       }
     }
     N.K = Node::Borrow;
+    if (Cur)
+      N.Tell.SetAt = Cur->getLoc();
     N.Parent = Parent;
     N.Capable = Capable;
     return N;
@@ -1637,6 +1271,15 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
       }
     O.N[Arg] = NN;
   }
+  // An owner known null on this path points to nothing, so it has no fields
+  // that own anything ('if (x) free(_Take(x->q)); free(x);'). Applied to
+  // every state that reaches a block, the first one too, so a block's state
+  // does not change when the same path reaches it again.
+  for (auto &KV : O.F)
+    if (const Node *N = node(O, KV.first); N && N->K == Node::Own && N->Null) {
+      KV.second = Fields();
+      KV.second.AllEmpty = true;
+    }
   auto It = In.find(To);
   if (It == In.end()) {
     In.try_emplace(To, std::move(O));
@@ -1670,27 +1313,33 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
     Node J;
     if (X.K == Node::Dead || Y->K == Node::Dead) {
       J.Why = X.K == Node::Dead ? X.Why : Y->Why;
+      J.Tell = X.K == Node::Dead ? X.Tell : Y->Tell;
       // Freed on one path and still held on the other.
       J.Leaky = (X.K == Node::Dead && X.Leaky) || (Y->K == Node::Dead && Y->Leaky) ||
                 (X.K == Node::Own && !X.Null) || (Y->K == Node::Own && !Y->Null);
     } else if (X.K == Node::Own && Y->K == Node::Own) {
       J = X;
       J.Null = X.Null && Y->Null;
+      if (X.Made != Y->Made)
+        J.Made = nullptr;
     } else if (X.sameAs(*Y)) {
       J = X;
       J.Capable = X.Capable && Y->Capable;
-    } else if (X.K == Node::Static && Y->K == Node::Borrow) {
-      J = *Y;
-      J.hang(Y->Parent);
-    } else if (Y->K == Node::Static && X.K == Node::Borrow) {
-      J = X;
-      J.hang(X.Parent);
+    } else if ((X.K == Node::Static && Y->K == Node::Borrow) ||
+               (Y->K == Node::Static && X.K == Node::Borrow)) {
+      // Static on one path, a borrow on the other ('s = c ? text_str(&e->msg)
+      // : STR("")'): the borrow, still of the same field, since static memory
+      // is in no field of anything; but no longer the very pointer its parent
+      // is.
+      J = X.K == Node::Static ? *Y : X;
+      J.Same = false;
     } else if (X.K == Node::Borrow && Y->K == Node::Borrow) {
       SmallVector<Value, 8> AX = ancestors(Was, K), AY = ancestors(O, K);
       auto C = llvm::find_if(AX, [&](Value A) { return llvm::is_contained(AY, A); });
-      if (C != AX.end())
+      if (C != AX.end()) {
         J = borrow(*C, X.Capable && Y->Capable);
-      else
+        J.Tell.SetAt = X.Tell.SetAt;
+      } else
         J.Why = "it points to different things on different paths";
     } else {
       J.Why = "it was moved on one path";
@@ -1737,8 +1386,12 @@ void FunctionCheck::flow(mlir::Block *To, mlir::ValueRange Args, State O) {
     }
     if (const Node *P = node(Old, N.Parent); P && P->K == Node::Dead) {
       std::string Why = P->Why;
+      Node::Story T = P->Tell;
+      if (N.Tell.SetAt)
+        T.SetAt = N.Tell.SetAt;
       N = Node();
       N.Why = Why;
+      N.Tell = std::move(T);
       Changed = true;
     }
   }
@@ -1989,7 +1642,16 @@ void FunctionCheck::cast(cir::CastOp Op) {
     Vals[Res] = V;
     return;
   }
-  if (F == T) {
+  // Two definitions of one struct (C23): one type, if written the same way.
+  auto SameStruct = [&] {
+    auto RF = mlir::dyn_cast<cir::RecordType>(F), RT = mlir::dyn_cast<cir::RecordType>(T);
+    if (!RF || !RT || !RF.getName() || !RT.getName())
+      return false;
+    auto IF = Records.find(RF.getName().getValue()), IT = Records.find(RT.getName().getValue());
+    return IF != Records.end() && IT != Records.end() &&
+           safec::sameStructWritten(IF->second, IT->second);
+  };
+  if (F == T || SameStruct()) {
     if (V.K == Val::Owner)
       return Rename(V);
     if (V.K == Val::OwnerOf) {
@@ -2071,10 +1733,12 @@ void FunctionCheck::load(cir::LoadOp Op) {
       }
       if (Take) {
         bool Null = N->Null;
+        const Maker *Made = N->Made;
         killDescendants(A, "'_Take'" + here());
         reparent(Res);
         S->N[Res] = plain(Node::Own);
         S->N[Res].Null = Null;
+        S->N[Res].Made = Made;
         S->N[A] = plain(Node::Own);
         S->N[A].Null = true;
         Val V = mk(Val::Owner);
@@ -2146,7 +1810,7 @@ void FunctionCheck::load(cir::LoadOp Op) {
       break;
   }
   if (Take) {
-    mutate(*B, "'_Take'" + here());
+    mutate(*B, "'_Take'" + here(), "'_Take'", "'_Take'");
     if (Failed())
       return;
     setNode(Res, plain(Node::Own));
@@ -2286,12 +1950,15 @@ void FunctionCheck::store(cir::StoreOp Op) {
       if (lost(A, "when it is given another value" + here()))
         return;
       bool Null = XV->K == Val::Null;
+      const Node *VN = node(V);
+      const Maker *Made = VN && VN->K == Node::Own ? VN->Made : nullptr;
       takeOwner(V, "moved");
       if (Failed())
         return;
       killDescendants(A, "its owner was given another value" + here());
       S->N[A] = plain(Node::Own);
       S->N[A].Null = Null;
+      S->N[A].Made = Made;
       return;
     }
     if (SV.K == Val::Null || SV.K == Val::Static) {
@@ -2376,7 +2043,7 @@ void FunctionCheck::store(cir::StoreOp Op) {
     return;
   if (!*B)
     return fail("an owner is stored in static data, which has no rule");
-  mutate(*B, "a store" + here());
+  mutate(*B, "a store" + here(), "this store", "the store");
 }
 
 void FunctionCheck::call(cir::CallOp Op) {
@@ -2413,7 +2080,14 @@ void FunctionCheck::call(cir::CallOp Op) {
       Through ? nullptr
               : dyn_cast_or_null<FunctionDecl>(Gen.getDeclForMangledName(Sym));
   const bool Ours = Through || ours(Callee);
-  const Lib K0 = Ours ? Lib::None : libraryContract(Name);
+  Lib K0 = Ours ? Lib::None : libraryContract(Name);
+  unsigned FreeArg = 0;
+  std::string FreeFamily = libName(Name).str();
+  SmallVector<std::string, 2> Closers;
+  if (!Ours && Callee && K0 == Lib::None)
+    K0 = R.attrContract(Callee, FreeArg, Closers, FreeFamily);
+  if (Closers.empty() && !tableCloser(Name).empty())
+    Closers.push_back(tableCloser(Name).str());
   const int OutArg = K0 == Lib::EndOut ? 1 : K0 == Lib::OwnerOut ? 0 : -1;
   auto NumParams = [&] {
     return Through ? Through->getNumParams() : Callee->getNumParams();
@@ -2525,7 +2199,10 @@ void FunctionCheck::call(cir::CallOp Op) {
     }
   }
   auto NewOwner = [&](bool Zeroed, bool Typed) {
-    setNode(Res, plain(Node::Own));
+    Node O = plain(Node::Own);
+    if (!Closers.empty())
+      O.Made = &Makers.try_emplace(Name.str(), Maker{Name.str(), Closers}).first->second;
+    setNode(Res, O);
     Val N = mk(Val::Owner);
     N.Zeroed = Zeroed;
     N.Typed = Typed;
@@ -2548,6 +2225,23 @@ void FunctionCheck::call(cir::CallOp Op) {
       return;
     }
     if (K == Lib::Frees) {
+      if (FreeArg >= Args.size())
+        return fail("'" + Name + "' frees an argument it is not given");
+      // What one library makes, another's free may not free.
+      {
+        Value A = Args[FreeArg];
+        for (unsigned I = 0; I < 8; ++I)
+          if (auto C = A.getDefiningOp<cir::CastOp>(); C && C.getKind() == cir::CastKind::bitcast)
+            A = C.getSrc();
+        Val *AV = val(A);
+        const Node *AN = AV && AV->K == Val::OwnerOf ? node(AV->Of) : node(A);
+        if (!AN)
+          AN = node(Args[FreeArg]);
+        if (AN && AN->K == Node::Own && AN->Made &&
+            !llvm::is_contained(AN->Made->Closers, FreeFamily))
+          return fail("this was made by '" + AN->Made->Name + "', so '" +
+                      AN->Made->Closers[0] + "' must free it, not '" + Name + "'");
+      }
       // A struct is freed after what its fields own.
       if (Name == "free" && !Args.empty()) {
         Value A0 = Args[0];
@@ -2576,7 +2270,7 @@ void FunctionCheck::call(cir::CallOp Op) {
                         " may still own memory; free that first (free(_Take(...)))");
         }
       }
-      takeOwner(Args[0], Name == "free" ? "freed" : "closed");
+      takeOwner(Args[FreeArg], Name == "free" ? "freed" : "closed");
       return;
     }
     if (K == Lib::Reallocs) {
@@ -2777,7 +2471,10 @@ void FunctionCheck::call(cir::CallOp Op) {
       return;
   for (const Use &U : Uses)
     if (U.Changes) {
-      mutate(U.Base, "the call to '" + Name + "'" + here());
+      mutate(U.Base, "the call to '" + Name + "'" + here(),
+             // (Name is a phrase for a call through a pointer.)
+             PointerName.empty() ? ("'" + Name + "'").str() : std::string(Name),
+             "the call");
       if (Failed())
         return;
     }
@@ -3401,22 +3098,33 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
   if (Diags.hasErrorOccurred())
     return;
   FileRules R(CI.getSema(), CI.getHeaderSearchOpts().ResourceDir);
+  // Every struct definition, and later each by the name of its CIR type. Not
+  // by its own name: two functions can each define a different 'struct A',
+  // and CIR calls the second "A.0".
   llvm::StringMap<const RecordDecl *> Records;
+  SmallVector<const RecordDecl *, 32> Defs;
   SmallVector<const FunctionDecl *, 32> Functions;
   struct Collect : RecursiveASTVisitor<Collect> {
-    llvm::StringMap<const RecordDecl *> &Records;
-    explicit Collect(llvm::StringMap<const RecordDecl *> &M) : Records(M) {}
+    SmallVectorImpl<const RecordDecl *> &Defs;
+    explicit Collect(SmallVectorImpl<const RecordDecl *> &D) : Defs(D) {}
+    llvm::SmallPtrSet<const RecordDecl *, 32> Seen;
+    void add(const RecordDecl *RD) {
+      if (RD->isThisDeclarationADefinition() && Seen.insert(RD).second)
+        Defs.push_back(RD);
+    }
     bool VisitRecordDecl(RecordDecl *RD) {
-      if (!RD->isThisDeclarationADefinition())
-        return true;
-      StringRef N = RD->getName();
-      if (N.empty() && RD->getTypedefNameForAnonDecl())
-        N = RD->getTypedefNameForAnonDecl()->getName();
-      if (!N.empty())
-        Records[N] = RD;
+      add(RD);
       return true;
     }
-  } C(Records);
+    // A struct defined in a parameter list ('void f(struct P {...} *p)') is
+    // in the function's own scope, which the traversal does not walk.
+    bool VisitFunctionDecl(FunctionDecl *FD) {
+      for (Decl *D : FD->decls())
+        if (auto *RD = dyn_cast<RecordDecl>(D))
+          add(RD);
+      return true;
+    }
+  } C(Defs);
   C.TraverseDecl(Ctx.getTranslationUnitDecl());
 
   for (DeclGroupRef G : Groups)
@@ -3432,9 +3140,9 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
         R.global(VD);
       }
     }
-  for (auto &KV : Records)
-    if (R.mine(KV.second))
-      for (const FieldDecl *F : KV.second->fields())
+  for (const RecordDecl *RD : Defs)
+    if (R.mine(RD))
+      for (const FieldDecl *F : RD->fields())
         R.field(F);
   if (Diags.hasErrorOccurred())
     return;
@@ -3455,6 +3163,9 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
   Gen.HandleTranslationUnit(Ctx);
   if (Diags.hasErrorOccurred() || !Gen.getModule())
     return;
+  for (const RecordDecl *RD : Defs)
+    if (StringRef N = Gen.getRecordTypeName(RD); !N.empty())
+      Records[N] = RD;
   mlir::PassManager PM(&Gen.getMLIRContext());
   // A jump past a declaration leaves uses its slot does not dominate, which the
   // verifier rejects. Here such a variable is one that may be unset.
@@ -3548,7 +3259,13 @@ void Consumer::HandleTranslationUnit(ASTContext &Ctx) {
       for (mlir::Location A : Bad->Around)
         if (L.isInvalid())
           L = sourceOf(Ctx, A, Def);
-      R.error(L.isValid() ? L : Def->getLocation(), Bad->Message);
+      L = L.isValid() ? L : Def->getLocation();
+      R.error(L, Bad->Message);
+      for (const auto &[At, Text] : Bad->Notes) {
+        SourceLocation NL = At ? sourceOf(Ctx, At, Def) : L;
+        if (NL.isValid())
+          R.note(NL, Text);
+      }
     }
   }
   for (const FunctionDecl *FD : Functions)

@@ -1,0 +1,11 @@
+{
+  // IntelliSense asks this compiler for its include paths and defines. The fork's clang has no default SDK,
+  // so -isysroot is passed here (path from `xcrun --show-sdk-path`). Not -fsafe-c: it predefines the bounds
+  // marks as attributes IntelliSense cannot parse; without it safec.h gives IntelliSense plain C.
+  // Safe C errors come from the tasks in tasks.json.
+  "C_Cpp.default.compilerPath": "${workspaceFolder}/build.noindex/bin/clang",
+  "C_Cpp.default.compilerArgs": ["-isysroot", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"],
+  "C_Cpp.default.includePath": ["${workspaceFolder}/safe-c-std", "${default}"],
+  "C_Cpp.default.cStandard": "gnu17",
+  "C_Cpp.default.intelliSenseMode": "macos-clang-arm64"
+}

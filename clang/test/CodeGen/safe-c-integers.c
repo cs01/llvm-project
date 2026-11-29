@@ -1,6 +1,6 @@
 // Safe C integer semantics, as in Rust release builds: signed +, -, * wrap
 // without a check; division by zero, INT_MIN / -1 and oversized shifts trap.
-// RUN: %clang_cc1 -triple arm64-apple-macosx -fsafe-c -fwrapv \
+// RUN: %clang_cc1 -mllvm -safec-panic-messages=false -triple arm64-apple-macosx -fsafe-c -fwrapv \
 // RUN:   -fsanitize=integer-divide-by-zero,signed-integer-overflow,shift-exponent \
 // RUN:   -fsanitize-trap=integer-divide-by-zero,signed-integer-overflow,shift-exponent \
 // RUN:   -O0 -emit-llvm -o - %s | FileCheck %s

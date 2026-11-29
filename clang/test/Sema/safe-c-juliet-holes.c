@@ -9,7 +9,7 @@ void *_Nullable __sized_by_or_null(n) malloc(size_t n);
 void *_Nullable __sized_by_or_null(n) realloc(void *_Nullable p, size_t n);
 void free(void *_Nullable);
 int wprintf(const wchar_t *__null_terminated f, ...);
-union un { char *_Owned _Nullable a; char *_Owned _Nullable b; }; // expected-error {{'a' is an '_Owned' member of an untagged union}} expected-error {{'b' is an '_Owned' member}}
+union un { char *_Owned _Nullable a; char *_Owned _Nullable b; }; // expected-error {{'a' is an '_Owned' member of a union}} expected-error {{'b' is an '_Owned' member}}
 union one { char *_Owned _Nullable a; };
 struct P { const char *_Static s; };
 void wide(const wchar_t *__null_terminated f) {

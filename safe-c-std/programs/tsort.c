@@ -1,12 +1,15 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/tsort.c -o /tmp/tsort
 /* tsort [file]: ported from suckless sbase (MIT). The graph's pointers are indexes; 0 is none. */
 #include "../args.h"
 #include <ctype.h>
 
 struct vertex { size_t name, len, next, edges, in; int colour; };
 struct edge { size_t to, next; };
+/* vec.h is included once per element type: this makes struct vertices and vertices_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME vertices
 #define VEC_TYPE struct vertex
 #include "../vec.h"
+/* vec.h is included once per element type: this makes struct edges and edges_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME edges
 #define VEC_TYPE struct edge
 #include "../vec.h"

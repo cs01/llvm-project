@@ -1,0 +1,25 @@
+#!/bin/sh
+# safecc: the Safe C compiler with its flags set. Runs the clang next to it
+# with -fsafe-c, the safe-c-std headers, and on macOS the SDK, so
+# `safecc foo.c` works like `cc foo.c`. Lives in bin/ of a release package
+# (share/safe-c-std beside it); install.sh links it onto PATH.
+
+# Follow symlinks (install.sh links ~/.local/bin/safecc here) to find the package.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd)
+
+# -iquote: only #include "..." searches it, so a safe-c-std name never hides a
+# system header, and its headers are not treated as system headers (those get
+# unchecked pointers under -fbounds-safety). A plain clang finds no SDK on
+# macOS without SDKROOT.
+if [ "$(uname)" = Darwin ] && [ -z "$SDKROOT" ]; then
+  SDKROOT=$(xcrun --show-sdk-path 2>/dev/null) && export SDKROOT
+fi
+exec "$root/bin/clang" -fsafe-c -iquote "$root/share/safe-c-std" "$@"

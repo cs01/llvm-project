@@ -1,5 +1,6 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/edit.c -o /tmp/edit
 /* A small text editor: edit FILE
-   Arrows, Home, End, Page Up, Page Down; ^S save, ^Q quit, ^Z undo, ^Y redo, ^F find, ^G find again.
+   Arrows, Home, End, Page Up, Page Down; ^S save, ^X quit, ^Z undo, ^Y redo, ^F find, ^G find again.
    The file is one text. An edit replaces some bytes of it with others; undo does the opposite. */
 #include "../args.h"
 #include "../file.h"
@@ -9,6 +10,7 @@
 
 /* At 'at', 'removed' bytes became 'added' bytes; both are kept in history.bytes, one after the other. */
 struct change { size_t at, removed, added, bytes; };
+/* vec.h is included once per element type: this makes struct changes and changes_add, _at, _get, _set, _pop, _free. */
 #define VEC_NAME changes
 #define VEC_TYPE struct change
 #include "../vec.h"
@@ -26,8 +28,18 @@ struct editor {
   int rows, columns, quitting, done;
 };
 
+/* The checker proves this frees everything e owns: leave a field out and it rejects the return. */
+static void editor_free(struct editor *_Empties e) {
+  text_free(&e->doc);
+  text_free(&e->history.bytes);
+  changes_free(&e->history.changes);
+  text_free(&e->screen);
+  text_free(&e->find);
+  text_free(&e->message);
+}
+
 enum key { KEY_END = -1, KEY_UP = 1000, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_LAST, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_DELETE, KEY_OTHER };
-#define CTRL(c) ((c) & 0x1f)
+#define CTRL_KEY(c) ((c) & 0x1f)
 
 /* ---- the terminal (the system calls are the program's only unsafe code) ---- */
 
@@ -198,9 +210,32 @@ static void draw(struct editor *e) {
     draw_line(&e->screen, str_part(doc, at, end - at), e->left, wide);
     at = end + 1;
   }
-  struct str message = text_str(&e->message);
-  struct str shown = str_part(message, 0, wide);
-  text_add(&e->screen, shown.p, shown.len);
+  /* The bottom row: the message, or the keys when there is none; on the right,
+     the cursor's line and column and how far through the file that line is. */
+  size_t line = 1, lines = 1;
+  for (size_t i = 0; i < doc.len; i++)
+    if (doc.p[i] == '\n')
+      lines++, line += i < e->cursor;
+  char where[64];
+  int w = snprintf(where, sizeof where, "Ln %zu, Col %zu  %zu%%", line, column + 1, line * 100 / lines);
+  size_t right = w > 0 && (size_t)w < sizeof where && (size_t)w < wide ? (size_t)w : 0;
+  /* An if, not a ?: picking the message or the keys: through a ?: the checker
+     cannot tell that the text added is not part of e->screen itself. */
+  struct str bar = STR("\x1b[97;44m"), plain = STR("\x1b[m"); /* the bar: bright white on blue */
+  text_add(&e->screen, bar.p, bar.len);
+  struct str shown = STR("^S save  ^X quit  ^Z undo  ^Y redo  ^F find  ^G again");
+  if (e->message.len > 0) {
+    struct str message = str_part(text_str(&e->message), 0, wide - right);
+    text_add(&e->screen, message.p, message.len);
+    shown = message;
+  } else {
+    shown = str_part(shown, 0, wide - right);
+    text_add(&e->screen, shown.p, shown.len);
+  }
+  for (size_t i = shown.len + right; i < wide; i++)
+    text_add(&e->screen, " ", 1);
+  text_add(&e->screen, where, right);
+  text_add(&e->screen, plain.p, plain.len);
   char at[40];
   int n = snprintf(at, sizeof at, "\x1b[K\x1b[%d;%zuH\x1b[?25h", cursor_row + 1, column - e->left + 1);
   if (n > 0 && (size_t)n < sizeof at)
@@ -223,9 +258,9 @@ static int ask(struct editor *e) {
     int k = read_key();
     if (k == '\r' || k == '\n')
       return e->find.len > 0;
-    if (k == KEY_END || k == KEY_OTHER || k == CTRL('c'))
+    if (k == KEY_END || k == KEY_OTHER || k == CTRL_KEY('c'))
       return 0;
-    if ((k == 127 || k == CTRL('h')) && e->find.len > 0)
+    if ((k == 127 || k == CTRL_KEY('h')) && e->find.len > 0)
       e->find.len--;
     if (k >= 32 && k < 127) {
       char c = (char)k;
@@ -268,31 +303,31 @@ static void press(struct editor *e, int k, const char *__null_terminated path) {
       replace(e, e->cursor, 1, STR(""));
     break;
   case 127:
-  case CTRL('h'):
+  case CTRL_KEY('h'):
     if (e->cursor > 0)
       replace(e, e->cursor - 1, 1, STR(""));
     break;
-  case CTRL('z'): undo(e); break;
-  case CTRL('y'): redo(e); break;
-  case CTRL('f'):
+  case CTRL_KEY('z'): undo(e); break;
+  case CTRL_KEY('y'): redo(e); break;
+  case CTRL_KEY('f'):
     if (ask(e))
       find_next(e);
     break;
-  case CTRL('g'): find_next(e); break;
-  case CTRL('s'):
-    if (file_write(path, doc).ok) {
+  case CTRL_KEY('g'): find_next(e); break;
+  case CTRL_KEY('s'):
+    if (file_write(path, doc) == 0) {
       e->history.saved = e->history.now;
       text_set(&e->message, STR("saved"));
     } else {
       text_set(&e->message, STR("could not save"));
     }
     break;
-  case CTRL('q'):
+  case CTRL_KEY('x'): // not ^Q: VS Code's terminal takes ^Q and quits VS Code
     if (e->history.saved == e->history.now || was_quitting) {
       e->done = 1;
     } else {
       e->quitting = 1;
-      text_set(&e->message, STR("not saved; ^Q again to quit"));
+      text_set(&e->message, STR("not saved; ^X again to quit"));
     }
     break;
   case '\r':
@@ -311,7 +346,6 @@ int main(int argc, char *__null_terminated *__counted_by(argc) argv) {
     return fputs("usage: edit FILE\n", stderr), 1;
   struct editor e = {.rows = 24, .columns = 80};
   (void)file_read(argv[1], &e.doc); /* a new file starts empty */
-  text_set(&e.message, STR("^S save  ^Q quit  ^Z undo  ^Y redo  ^F find"));
   struct termios before;
   int raw = terminal_raw(&before);
   while (!e.done) {
@@ -322,11 +356,6 @@ int main(int argc, char *__null_terminated *__counted_by(argc) argv) {
   fputs("\x1b[2J\x1b[H", stdout);
   if (raw)
     terminal_restore(&before);
-  text_free(&e.doc);
-  text_free(&e.history.bytes);
-  changes_free(&e.history.changes);
-  text_free(&e.screen);
-  text_free(&e.find);
-  text_free(&e.message);
+  editor_free(&e);
   return 0;
 }

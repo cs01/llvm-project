@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/wc.c -o /tmp/wc
 /* wc [-clw] [file ...]: ported from suckless sbase (MIT). Bytes, not UTF-8. */
 #include "../args.h"
 #include <ctype.h>

@@ -15,7 +15,7 @@ int main(void) {
   int *_Owned _Nullable p = malloc(4);
   if (!p)
     return 1;
-  free(p);
+  free(p); // expected-note {{'p' is freed here}}
   free(p); // expected-error {{'p' is freed after it was freed on line 8}}
   return 0;
 }

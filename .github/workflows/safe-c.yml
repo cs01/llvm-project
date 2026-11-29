@@ -7,6 +7,8 @@ on:
   push:
     branches: [safe-c]
     tags: ['safe-c-v*']
+  pull_request:
+    branches: [safe-c]
   workflow_dispatch:
 
 # Only the newest push is worth a multi-hour build.
@@ -18,6 +20,19 @@ permissions:
   contents: write
 
 jobs:
+  lean:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Lean model
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          export PATH=$HOME/.elan/bin:$PATH
+          bash safe-c-lean/check.sh
+
   build:
     strategy:
       fail-fast: false
@@ -64,31 +79,20 @@ jobs:
             -DLLVM_INCLUDE_TESTS=ON
 
       - name: Build
-        run: ninja -C build clang FileCheck count not split-file llvm-config
+        # LTO: on macOS the driver always passes -lto_library <clang>/../lib/libLTO.dylib, and ld warns when it is missing.
+        run: ninja -C build clang FileCheck count not split-file llvm-config $([ "$RUNNER_OS" = macOS ] && echo LTO)
 
       # Linux has no annotated libc yet (README, Limits): it is built and packaged, not tested.
-      - name: Safe C tests (lit)
+      - name: Ownership checker is in this build
         if: runner.os == 'macOS'
         run: |
-          shopt -s nullglob
-          build/bin/llvm-lit -sv clang/test/*/safe-c-* clang/test/Sema/LifetimeSafety
+          build/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) -fsyntax-only clang/test/Frontend/safe-c-ownership-disjoint.c 2>&1 |
+            grep -q "is tested after" || { echo 'the ownership checker is not in this build'; exit 1; }
 
-      - name: Standard library tests
+      # The same gates as clang/utils/safe-c/check-all.sh locally; lean runs in its own job.
+      - name: Gates
         if: runner.os == 'macOS'
-        run: |
-          SYSROOT=""
-          if [ "$RUNNER_OS" = "macOS" ]; then SYSROOT="-isysroot $(xcrun --show-sdk-path)"; fi
-          build/bin/clang -fsafe-c $SYSROOT -fsyntax-only clang/test/Frontend/safe-c-ownership-disjoint.c 2>&1 | grep -q "is tested after" ||
-            { echo 'the ownership checker is not in this build'; exit 1; }
-          for t in safe-c-std/tests/*.c; do
-            build/bin/clang -fsafe-c $SYSROOT -O1 $t -o wrapper
-            ./wrapper
-          done
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            SAFEC=$PWD/build/bin/clang bash clang/utils/safe-c/libc/check.sh
-            SAFEC=$PWD/build/bin/clang bash safe-c-std/misuse/check.sh
-            SAFEC=$PWD/build/bin/clang bun clang/utils/safe-c/docs-check.ts
-          fi
+        run: SAFEC=$PWD/build/bin/clang clang/utils/safe-c/check-all.sh lit headers libc misuse docs corpus holes cve ports
 
       - name: Ownership checker is built in
         run: |
@@ -101,9 +105,26 @@ jobs:
           mkdir -p $D/bin $D/lib
           cp -L build/bin/clang $D/bin/clang
           ln -s clang $D/bin/clang-safe-c
+          cp clang/utils/safe-c/safecc $D/bin/safecc
+          mkdir -p $D/share/safe-c-std
+          cp safe-c-std/*.h $D/share/safe-c-std/
           cp -R build/lib/clang $D/lib/
+          if [ -f build/lib/libLTO.dylib ]; then cp build/lib/libLTO.dylib $D/lib/; fi
           cp README.md $D/
+          cp -R try $D/try
           tar czf $D.tar.gz $D
+
+      # The package as a user gets it: safecc rejects a use after move, and
+      # builds and runs a program using safe-c-std (macOS: linking needs the SDK).
+      - name: Packaged safecc works
+        run: |
+          D=safe-c-${{ matrix.name }}
+          $D/bin/safecc -fsyntax-only clang/utils/safe-c/smoke/move.c 2>&1 | grep -q "is used after it was passed" ||
+            { echo 'safecc did not reject a use after move'; exit 1; }
+          if [ "$RUNNER_OS" = macOS ]; then
+            $D/bin/safecc clang/utils/safe-c/smoke/hello.c -o hello && [ "$(./hello)" = "hello, safe c" ] ||
+              { echo 'safecc did not build hello.c'; exit 1; }
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

@@ -141,6 +141,19 @@ typedef std::pair<unsigned,unsigned> ScopePair;
 
 /// GetDiagForGotoScopeDecl - If this decl induces a new goto scope, return a
 /// diagnostic that should be emitted if control goes over it. If not, return 0.
+/// Safe C: a struct or union that holds a pointer, at any depth.
+static bool holdsPointer(QualType T, unsigned Depth = 0) {
+  const RecordDecl *RD = T->getAsRecordDecl();
+  if (!RD || !(RD = RD->getDefinition()) || Depth > 16)
+    return false;
+  for (const FieldDecl *F : RD->fields()) {
+    QualType E = F->getASTContext().getBaseElementType(F->getType());
+    if (E->isPointerType() || holdsPointer(E, Depth + 1))
+      return true;
+  }
+  return false;
+}
+
 static ScopePair GetDiagForGotoScopeDecl(Sema &S, const Decl *D) {
   if (const VarDecl *VD = dyn_cast<VarDecl>(D)) {
     unsigned InDiag = 0;
@@ -161,6 +174,19 @@ static ScopePair GetDiagForGotoScopeDecl(Sema &S, const Decl *D) {
     if (VD->hasLocalStorage() && VD->hasAttr<OMPAllocateDeclAttr>())
       return ScopePair(diag::note_protected_by_omp_allocate,
                        diag::note_exits_omp_allocate);
+
+    // Safe C: a local struct or array holding a pointer is zero
+    // filled at its declaration, and the ownership check counts on that: its
+    // owners start empty. A jump past the declaration leaves stale bytes
+    // there, which 'free(_Take(s.p))' would free. (C only warns about
+    // jumping past an initializer, under -Wc++-compat.) A lone pointer
+    // needs no rule here: reading one that is unset on some path is an error
+    // already.
+    if (QualType E = S.Context.getBaseElementType(VD->getType());
+        S.getLangOpts().SafeC && VD->hasLocalStorage() &&
+        ((VD->getType()->isArrayType() && E->isPointerType()) ||
+         holdsPointer(E)))
+      return ScopePair(diag::note_protected_by_non_trivial_c_struct_init, 0);
 
     if (VD->hasLocalStorage()) {
       switch (VD->getType().isDestructedType()) {

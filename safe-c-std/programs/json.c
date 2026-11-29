@@ -1,3 +1,4 @@
+// Build from the repo root: build.noindex/bin/clang -fsafe-c -isysroot $(xcrun --show-sdk-path) safe-c-std/programs/json.c -o /tmp/json
 /* Prints the JSON on stdin with no spaces; 1 if it is not JSON. */
 #include "../json.h"
 

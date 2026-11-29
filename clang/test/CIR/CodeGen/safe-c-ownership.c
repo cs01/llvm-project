@@ -58,13 +58,13 @@ _Trusted void swap(struct node *a, struct node *b) {
 // Rejected.
 static void twice(struct list *l, struct node *_Owned n) { // unused, still checked
   node_free(_Take(l->head));
-  l->head = n;
+  l->head = n; // expected-note {{'n' is stored here}}
   node_free(n); // expected-error {{passed to 'node_free' after it was stored on line}}
 }
 int stale(struct list *l) {
-  struct node *_Nullable n = l->head;
-  node_free(_Take(l->head));
-  return n ? n->v : 0; // expected-error {{after '_Take' on line}}
+  struct node *_Nullable n = l->head; // expected-note {{'n' points into what 'l' owns from here}}
+  node_free(_Take(l->head)); // expected-note {{'_Take' may change what 'l' owns, which can move or free what 'n' points to}}
+  return n ? n->v : 0; // expected-error {{after '_Take' on line}} expected-note {{get 'n' again from 'l' after '_Take'}}
 }
 void through_const(const struct list *l) {
   struct node *_Nullable n = first(l);
@@ -81,12 +81,12 @@ int aliased(struct list *l) {
 }
 void touch(char *p);
 char peek(char *_Owned p, const char *_Owned q) {
-  free(p);
+  free(p); // expected-note {{'p' is freed here}}
   touch(p); // expected-error {{after it was freed on line}}
   return q[0];
 }
 void copies(char *_Owned p) {
-  free(p);
+  free(p); // expected-note {{'p' is freed here}}
   __builtin_memset(p, 0, 1); // expected-error {{after it was freed on line}}
 }
 void believed(int c) {
@@ -95,7 +95,7 @@ void believed(int c) {
 }
 // A cast between pointers to numbers keeps the borrow.
 unsigned char as_bytes(char *_Owned p) {
-  unsigned char *q = (unsigned char *)p;
-  free(p);
+  unsigned char *q = (unsigned char *)p; // expected-note {{'q' points into what 'p' owns from here}}
+  free(p); // expected-note {{'p' is freed here}}
   return *q; // expected-error {{'q' is read after it was freed on line}}
 }
