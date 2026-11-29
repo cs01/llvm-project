@@ -17,9 +17,9 @@ int main(int argc, char *__null_terminated *__counted_by(argc) argv) {
   CHECK(file_write("/nonexistent/x", STR("a")) == ENOENT);
   remove("/tmp/safec_file_test");
   if (argc == 5) {
-    str_long n = args_int(argc, argv, "--n");
-    CHECK(args_find(argc, argv, "-v") == 1 && n.ok && n.value == 42);
-    CHECK(args_value(argc, argv, "last") == 0 && !args_int(argc, argv, "-v").ok && !args_int(argc, argv, "--none").ok);
+    long n = 0;
+    CHECK(args_int(argc, argv, "--n", &n) == STR_OK && args_find(argc, argv, "-v") == 1 && n == 42);
+    CHECK(args_value(argc, argv, "last") == 0 && args_int(argc, argv, "-v", &n) != STR_OK && args_int(argc, argv, "--none", &n) != STR_OK);
   }
   puts("ok");
   return 0;

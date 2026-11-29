@@ -25,7 +25,7 @@ It does not make every C program safe, and it is not proven sound: see [Limits](
 int main(void) {
   struct text in = {0};
   struct json j = {0};
-  if (file_read("people.json", &in) != 0 || !json_parse(&j, text_str(&in)).ok) {
+  if (file_read("people.json", &in) != 0 || !json_parse(&j, text_str(&in), NULL)) {
     json_free(&j);
     text_free(&in);
     return 1;
@@ -43,7 +43,7 @@ No marks at all: they are in the headers. What goes wrong is an error:
 
 ```c
 struct str name = json_text(j, 1);
-(void)json_parse(j, text);
+(void)json_parse(j, text, NULL);
 return name.p[0];
 // error: 'name.p' is used after the call to 'json_parse' on line 4
 
@@ -83,7 +83,7 @@ small functions around the terminal.
 | a union and a comment saying which member | `_Tagged_by(kind)` and `_When(...)` on each member |
 | a pointer that may be null, and hoping | `_Nullable`, and the compiler makes you check |
 | a parameter you only read | `const`: then nothing it points to changes in the call |
-| returning `int` for success and hoping it is checked | `RESULT(name, T, E)`: reading the value before checking `ok` is an error; `TRY` returns the error early |
+| returning `int` for success and hoping it is checked | the same `int`, marked `__attribute__((warn_unused_result))`: dropping it is an error |
 
 ## The standard library
 
@@ -96,7 +96,6 @@ Where C has no safe way to do something, small headers in [safe-c-std](safe-c-st
 
 | Header | For | Instead of |
 |---|---|---|
-| [`result.h`](safe-c-std/result.h) | `RESULT`, `OK`, `ERR`, `TRY` | `int` return codes |
 | [`text.h`](safe-c-std/text.h) | `str` and `text`: split, trim, compare, numbers, lines | `strtok`, `strchr`, `atoi`, `getline` |
 | [`vec.h`](safe-c-std/vec.h) | a growing array, once per type (`#define VEC_NAME`, `VEC_TYPE`); of owners too (`VEC_OWNED`), such as strings from `strdup` | `realloc` by hand |
 | [`map.h`](safe-c-std/map.h) | text to plain data | hash tables by hand |
@@ -104,6 +103,7 @@ Where C has no safe way to do something, small headers in [safe-c-std](safe-c-st
 | [`args.h`](safe-c-std/args.h) | options in `argv` | indexing `argv` |
 | [`json.h`](safe-c-std/json.h) | JSON, kept by index | trees of pointers |
 | [`pool.h`](safe-c-std/pool.h) | handles that know when they are stale | pointers between nodes of a graph |
+| [`result.h`](safe-c-std/result.h) | optional, if you want Rust-style results: `RESULT`, `OK`, `ERR`, `TRY`; the value cannot be read before `ok` is checked | an `int` code and an out-pointer (the other headers use those) |
 
 ## Get started
 

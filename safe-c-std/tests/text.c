@@ -7,23 +7,27 @@
 static long sum(struct str csv) {
   long total = 0;
   for (struct str rest = csv; rest.len; rest = str_after(rest, ',')) {
-    str_long n = str_int(str_trim(str_before(rest, ',')));
-    if (n.ok)
-      total += n.value;
+    long n;
+    if (str_int(str_trim(str_before(rest, ',')), &n) == STR_OK)
+      total += n;
   }
   return total;
 }
 
-static int is(str_long r, enum str_number_error e) { return !r.ok && r.err == e; }
+static int is(struct str s, enum str_number_error e) {
+  long v = 7;
+  return str_int(s, &v) == e && v == 7;
+}
 
 int main(void) {
   CHECK(sum(STR("1, 20 ,x,-3,")) == 18);
   CHECK(sum(STR("")) == 0 && sum(STR(",,")) == 0);
   long v = 7;
-  str_long a = str_int(STR("9223372036854775807")), b = str_int(STR("-9223372036854775808"));
-  CHECK(a.ok && a.value == LONG_MAX && b.ok && b.value == LONG_MIN);
-  CHECK(is(str_int(STR("9223372036854775808")), STR_TOO_BIG) && is(str_int(STR("-9223372036854775809")), STR_TOO_BIG));
-  CHECK(is(str_int(STR("-")), STR_NOT_A_NUMBER) && is(str_int(STR("")), STR_EMPTY) && is(str_int(STR("1x")), STR_NOT_A_NUMBER));
+  long a = 0, b = 0;
+  CHECK(str_int(STR("9223372036854775807"), &a) == STR_OK && a == LONG_MAX);
+  CHECK(str_int(STR("-9223372036854775808"), &b) == STR_OK && b == LONG_MIN);
+  CHECK(is(STR("9223372036854775808"), STR_TOO_BIG) && is(STR("-9223372036854775809"), STR_TOO_BIG));
+  CHECK(is(STR("-"), STR_NOT_A_NUMBER) && is(STR(""), STR_EMPTY) && is(STR("1x"), STR_NOT_A_NUMBER));
   CHECK(str_eq(str_after(STR("a=b=c"), '='), STR("b=c")) && str_after(STR("a"), '=').len == 0);
   CHECK(str_eq(str_trim(STR(" \t ")), STR("")) && !str_eq(STR("a"), STR("b")));
   CHECK(str_write(STR(""), "", stdout));
