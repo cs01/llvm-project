@@ -78,7 +78,9 @@ jobs:
             git checkout --orphan gh-pages
           fi
 
-          git rm -rf . 2>/dev/null || true
+          # safe-c/ is the Safe C playground, deployed by safe-c-playground-pages.yml
+          # on the safe-c-playground branch; keep it.
+          git rm -rf . ':!safe-c' 2>/dev/null || true
 
           git checkout nullability-safety -- playground
           mv playground/* .
